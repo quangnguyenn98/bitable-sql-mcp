@@ -24,6 +24,7 @@ Use `bitable-sql-mcp` when you want fast, analytical, multi-table queries over B
 - **Lark & Feishu support**: Set `base_url` to `https://open.larksuite.com` (default) or `https://open.feishu.cn`.
 - **Configurable formatting & metadata**: Per-tenant or server-wide `display_tz`, `date_format`, `date_column_suffix`, and optional distinct-value tracking (`special_columns`).
 - **4 MCP tools**: `list_tables`, `describe_table`, `query_sql`, `sync_base`.
+- **Opt-in bulk export**: disabled by default; set `enable_export` (or `--enable-export`) to expose `POST /internal/export/<tenant>` for large SQL exports.
 
 ## Quick start
 
@@ -89,6 +90,12 @@ By default, no domain-specific column heuristics are enabled (`special_columns: 
 ```
 
 Precedence: per-tenant config > CLI flag / env var > `tenants.json` `"defaults"` > built-in defaults. A tenant can opt out of inherited `special_columns` by setting `"special_columns": {}`.
+
+### Opt-in bulk export endpoint
+
+The bulk export HTTP endpoint is **disabled by default** so the default surface stays MCP-only. Enable it globally in `"defaults"` (`"enable_export": true`), per tenant (same key in a tenant entry, including `"enable_export": false` to opt out), or with the CLI flag `--enable-export`. When disabled, `POST /internal/export/<tenant>` returns HTTP 404.
+
+When enabled, the endpoint uses the same per-tenant Bearer token auth as `/mcp/<tenant>` and accepts `{"sql": "SELECT ...", "max_rows": 1000}` (read-only SQLite query). Responses are JSON with `columns`, `rows`, and `truncated` (plus query metadata). Export queries are bounded by 50,000 rows, 50 MiB of output, and a 30-second timeout, and run against the same read-only SQLite snapshot.
 
 ## Development
 

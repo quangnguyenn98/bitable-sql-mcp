@@ -3,7 +3,8 @@
     "display_tz": "UTC",
     "date_format": "%Y-%m-%d",
     "date_column_suffix": "",
-    "special_columns": {}
+    "special_columns": {},
+    "enable_export": false
   },
   "tenants": {
     "example": {

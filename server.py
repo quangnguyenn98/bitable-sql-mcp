@@ -60,6 +60,9 @@ DEFAULT_QUERY_TIMEOUT_SECS = 5.0
 DEFAULT_MAX_ROWS = 200
 DEFAULT_QUERY_ROWS = 100
 DEFAULT_MAX_OUTPUT_BYTES = 24000
+DEFAULT_EXPORT_MAX_ROWS = 50000
+DEFAULT_EXPORT_MAX_OUTPUT_BYTES = 50 * 1024 * 1024  # 50 MiB
+DEFAULT_EXPORT_QUERY_TIMEOUT_SECS = 30.0
 MAX_REQUEST_BYTES = 1024 * 1024  # 1 MiB
 MAX_SQLITE_VALUE_BYTES = 10 * 1024 * 1024  # 10 MiB (bounds zeroblob/printf allocations)
 MAX_PAGINATION_PAGES = 200
@@ -192,6 +195,7 @@ class TenantConfig:
     date_format: str = DEFAULT_DATE_FORMAT
     date_column_suffix: str = DEFAULT_DATE_COLUMN_SUFFIX
     special_columns: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    enable_export: bool = False
 
     def __post_init__(self) -> None:
         if self.stale_after_secs is None:
@@ -2059,12 +2063,25 @@ class TenantStore:
             "sample_shape_hints": hints,
         }
 
-    def query_sql(self, sql: str, max_rows: int = DEFAULT_QUERY_ROWS) -> dict[str, Any]:
+    def query_sql(
+        self,
+        sql: str,
+        max_rows: int = DEFAULT_QUERY_ROWS,
+        *,
+        max_rows_cap: int | None = None,
+        max_output_bytes_cap: int | None = None,
+        timeout_secs: float | None = None,
+    ) -> dict[str, Any]:
         if not isinstance(sql, str) or not sql.strip():
             raise ToolInputError("Parameter 'sql' must be a non-empty string")
         if isinstance(max_rows, bool) or not isinstance(max_rows, int):
             raise ToolInputError("Parameter 'max_rows' must be an integer")
-        row_limit = max(1, min(max_rows, self.config.max_rows))
+        effective_max_rows = self.config.max_rows if max_rows_cap is None else max_rows_cap
+        effective_max_bytes = (
+            self.config.max_output_bytes if max_output_bytes_cap is None else max_output_bytes_cap
+        )
+        effective_timeout = self.config.query_timeout_secs if timeout_secs is None else timeout_secs
+        row_limit = max(1, min(max_rows, effective_max_rows))
 
         stripped = _strip_leading_comments(sql).lstrip()
         first_token_match = re.match(r"([A-Za-z]+)", stripped)
@@ -2072,7 +2089,7 @@ class TenantStore:
             raise ToolInputError("Only read-only SELECT or WITH queries are allowed")
 
         snap = self._ensure_synced()
-        deadline = time.monotonic() + self.config.query_timeout_secs
+        deadline = time.monotonic() + effective_timeout
         timed_out = False
 
         def _progress() -> int:
@@ -2094,7 +2111,7 @@ class TenantStore:
             except sqlite3.OperationalError as exc:
                 if timed_out or "interrupted" in str(exc).lower():
                     raise ToolInputError(
-                        f"Query exceeded timeout ({self.config.query_timeout_secs:.1f}s)"
+                        f"Query exceeded timeout ({effective_timeout:.1f}s)"
                     ) from exc
                 raise ToolInputError(f"SQL error: {exc}") from exc
             except sqlite3.DatabaseError as exc:
@@ -2114,16 +2131,16 @@ class TenantStore:
 
         rows_out: list[list[Any]] = []
         used_bytes = 0
-        budget_bytes = max(512, self.config.max_output_bytes - 1024)
+        budget_bytes = max(512, effective_max_bytes - 1024)
         for row in fetched:
             row_list = [row[i] for i in range(len(col_names))]
             encoded = json.dumps(row_list, ensure_ascii=False).encode("utf-8")
             if rows_out and (used_bytes + len(encoded) + 2) > budget_bytes:
                 truncated = True
                 truncation_reason = (
-                    f"{truncation_reason}; byte_cap ({self.config.max_output_bytes})"
+                    f"{truncation_reason}; byte_cap ({effective_max_bytes})"
                     if truncation_reason
-                    else f"byte_cap ({self.config.max_output_bytes})"
+                    else f"byte_cap ({effective_max_bytes})"
                 )
                 break
             rows_out.append(row_list)
@@ -2442,11 +2459,11 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
         self.end_headers()
 
-    def _resolve_tenant(self) -> tuple[str | None, TenantStore | None]:
+    def _resolve_tenant(self, prefix: str = "/mcp/") -> tuple[str | None, TenantStore | None]:
         path = urllib.parse.urlsplit(self.path).path
-        if not path.startswith("/mcp/"):
+        if not path.startswith(prefix):
             return None, None
-        tenant = path[len("/mcp/"):]
+        tenant = path[len(prefix):]
         if not tenant or "/" in tenant:
             return None, None
         store = self.server.stores.get(tenant)
@@ -2466,8 +2483,8 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             return False
         return hmac.compare_digest(supplied.encode("utf-8"), store.config.bearer_token.encode("utf-8"))
 
-    def _authorize_tenant_request(self) -> TenantStore | None:
-        _, store = self._resolve_tenant()
+    def _authorize_tenant_request(self, prefix: str = "/mcp/") -> TenantStore | None:
+        _, store = self._resolve_tenant(prefix=prefix)
         if store is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown tenant"})
             return None
@@ -2511,7 +2528,70 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_empty(HTTPStatus.NO_CONTENT)
 
+    def _handle_internal_export(self, store: TenantStore) -> None:
+        content_length_raw = self.headers.get("Content-Length")
+        if content_length_raw is None:
+            self._send_json(HTTPStatus.LENGTH_REQUIRED, {"error": "Missing Content-Length"})
+            return
+        try:
+            content_length = int(content_length_raw)
+        except ValueError:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+            return
+        if content_length < 0 or content_length > MAX_REQUEST_BYTES:
+            self.close_connection = True
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {"error": f"Request body exceeds {MAX_REQUEST_BYTES} bytes"},
+                extra_headers={"Connection": "close"},
+            )
+            return
+        raw_body = self.rfile.read(content_length)
+        try:
+            decoded = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
+            return
+        if not isinstance(decoded, dict):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Body must be a JSON object"})
+            return
+        sql = decoded.get("sql")
+        max_rows = decoded.get("max_rows", DEFAULT_EXPORT_MAX_ROWS)
+        if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "max_rows must be a positive integer"})
+            return
+        try:
+            result = store.query_sql(
+                sql,
+                max_rows=max_rows,
+                max_rows_cap=DEFAULT_EXPORT_MAX_ROWS,
+                max_output_bytes_cap=DEFAULT_EXPORT_MAX_OUTPUT_BYTES,
+                timeout_secs=DEFAULT_EXPORT_QUERY_TIMEOUT_SECS,
+            )
+        except ToolInputError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except (LarkAPIError, WarmingError) as exc:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            return
+        self._send_json(HTTPStatus.OK, result)
+
     def do_POST(self) -> None:  # noqa: N802
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/internal/export/"):
+            _, store = self._resolve_tenant(prefix="/internal/export/")
+            if store is None or not store.config.enable_export:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                return
+            if not self._check_auth(store):
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"error": "unauthorized"},
+                    extra_headers={"WWW-Authenticate": "Bearer"},
+                )
+                return
+            self._handle_internal_export(store)
+            return
         store = self._authorize_tenant_request()
         if store is None:
             return
@@ -2692,6 +2772,9 @@ def load_tenant_configs(
         date_suffix_raw = entry.get("date_column_suffix")
         date_column_suffix = DEFAULT_DATE_COLUMN_SUFFIX if date_suffix_raw is None else date_suffix_raw
         special_columns_raw = entry.get("special_columns")
+        enable_export_raw = entry.get("enable_export", False)
+        if not isinstance(enable_export_raw, bool):
+            raise ValueError(f"Tenant {tenant_name!r}: enable_export must be a boolean")
 
         try:
             configs[tenant_name] = TenantConfig(
@@ -2722,6 +2805,7 @@ def load_tenant_configs(
                 date_format=date_format,
                 date_column_suffix=date_column_suffix,
                 special_columns=normalize_special_columns(special_columns_raw),
+                enable_export=enable_export_raw,
             )
         except ValueError as exc:
             msg = str(exc)
@@ -2789,6 +2873,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "(env: LARK_MCP_SPECIAL_COLUMNS, default: disabled)"
         ),
     )
+    parser.add_argument(
+        "--enable-export",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable opt-in POST /internal/export/<tenant> for all tenants unless a tenant "
+            "explicitly sets enable_export=false (default: disabled)"
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -2810,6 +2903,8 @@ def _server_defaults_from_args(args: argparse.Namespace) -> dict[str, Any]:
             except json.JSONDecodeError as exc:
                 raise ValueError(f"Invalid --special-columns / LARK_MCP_SPECIAL_COLUMNS JSON: {exc}") from exc
             defaults["special_columns"] = parsed_sc
+    if getattr(args, "enable_export", False):
+        defaults["enable_export"] = True
     return defaults
 
 
