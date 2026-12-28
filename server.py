@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency Python 3.12+ tenant-routed Lark Bitable-to-SQLite MCP server.
+"""Zero-dependency Python 3.11+ tenant-routed Lark Bitable-to-SQLite MCP server.
 
 Implements Streamable HTTP JSON-RPC 2.0 on POST /mcp/<tenant> with per-tenant
 Bearer authentication (hmac.compare_digest), read-only in-memory SQLite snapshots
@@ -13,6 +13,7 @@ import argparse
 import concurrent.futures
 import datetime as dt
 import email.utils
+import fnmatch
 import hmac
 import http.client
 import json
@@ -33,12 +34,15 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SERVER_NAME = "lark-bitable-mcp"
 SERVER_VERSION = "1.0.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
-SAIGON_TZ = dt.timezone(dt.timedelta(hours=7))
+DEFAULT_DISPLAY_TZ = "UTC"
+DEFAULT_DATE_FORMAT = "%Y-%m-%d"
+DEFAULT_DATE_COLUMN_SUFFIX = ""
 
 DEFAULT_BASE_URL = "https://open.larksuite.com"
 DEFAULT_SYNC_TTL_SECS = 300.0
@@ -107,6 +111,10 @@ _MULTI_UNDERSCORE_RE = re.compile(r"_+")
 _LEADING_SQL_COMMENT_RE = re.compile(
     r"^(?:\s+|--[^\n]*(?:\n|$)|/\*.*?\*/)*", re.DOTALL
 )
+_FIXED_OFFSET_TZ_RE = re.compile(
+    r"^(?:(?:utc|gmt))?([+-])(\d{1,2})(?::?(\d{2}))?$", re.IGNORECASE
+)
+_DATE_SUFFIX_RE = re.compile(r"^_?[a-z0-9][a-z0-9_]*$")
 
 LOG = logging.getLogger(SERVER_NAME)
 
@@ -180,10 +188,28 @@ class TenantConfig:
     http_retry_base_secs: float = DEFAULT_HTTP_RETRY_BASE_SECS
     http_retry_max_secs: float = DEFAULT_HTTP_RETRY_MAX_SECS
     sync_failure_backoff_secs: tuple[float, ...] = DEFAULT_FAILURE_BACKOFF_SECS
+    display_tz: str = DEFAULT_DISPLAY_TZ
+    date_format: str = DEFAULT_DATE_FORMAT
+    date_column_suffix: str = DEFAULT_DATE_COLUMN_SUFFIX
+    special_columns: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         if self.stale_after_secs is None:
             object.__setattr__(self, "stale_after_secs", self.sync_ttl_secs * 2.0)
+        tz_spec = self.display_tz.strip() if isinstance(self.display_tz, str) else self.display_tz
+        parse_timezone(tz_spec)
+        object.__setattr__(self, "display_tz", tz_spec)
+        object.__setattr__(self, "date_format", validate_date_format(self.date_format))
+        object.__setattr__(
+            self,
+            "date_column_suffix",
+            normalize_date_column_suffix(self.date_column_suffix),
+        )
+        object.__setattr__(
+            self,
+            "special_columns",
+            normalize_special_columns(self.special_columns),
+        )
 
 
 @dataclass
@@ -249,8 +275,112 @@ def allocate_unique_name(candidate: str, used: set[str]) -> str:
     return name
 
 
-def epoch_ms_to_saigon(value: Any) -> tuple[int | None, str | None]:
-    """Convert an epoch-milliseconds value to (epoch_ms_int, 'dd/MM/yyyy' UTC+7)."""
+def parse_timezone(tz_spec: str) -> dt.tzinfo:
+    """Parse a timezone specification into a tzinfo object.
+
+    Supports 'UTC'/'GMT'/'Z', fixed offsets ('+07:00', '-05:00', 'UTC+7', 'UTC+05:30'),
+    and IANA timezone names via stdlib zoneinfo (e.g. 'Asia/Ho_Chi_Minh', 'America/New_York').
+    """
+    if not isinstance(tz_spec, str) or not tz_spec.strip():
+        raise ValueError("display_tz must be a non-empty string")
+    spec = tz_spec.strip()
+    upper = spec.upper()
+    if upper in ("UTC", "Z", "GMT", "ETC/UTC"):
+        return dt.timezone.utc
+    match = _FIXED_OFFSET_TZ_RE.match(spec)
+    if match:
+        sign = 1 if match.group(1) == "+" else -1
+        hours = int(match.group(2))
+        minutes = int(match.group(3) or "0")
+        if hours > 23 or minutes > 59:
+            raise ValueError(f"Invalid UTC offset timezone {tz_spec!r}")
+        return dt.timezone(dt.timedelta(hours=hours, minutes=minutes) * sign)
+    try:
+        return ZoneInfo(spec)
+    except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+        raise ValueError(
+            f"Unknown or unavailable timezone {tz_spec!r}; use 'UTC', a fixed offset "
+            f"like 'UTC+7' or '+07:00', or an installed IANA timezone name"
+        ) from exc
+
+
+def validate_date_format(fmt: str) -> str:
+    """Validate a Python strftime format string."""
+    if not isinstance(fmt, str) or not fmt.strip():
+        raise ValueError("date_format must be a non-empty strftime format string")
+    try:
+        dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc).strftime(fmt)
+    except ValueError as exc:
+        raise ValueError(f"Invalid date_format {fmt!r}: {exc}") from exc
+    return fmt
+
+
+def normalize_date_column_suffix(raw: str) -> str:
+    """Validate and normalize a formatted date column suffix (e.g. '', '_date', '_local')."""
+    if not isinstance(raw, str):
+        raise ValueError("date_column_suffix must be a string")
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return ""
+    if not _DATE_SUFFIX_RE.match(cleaned):
+        raise ValueError(
+            f"Invalid date_column_suffix {raw!r}: must be empty or match _?[a-z0-9][a-z0-9_]*"
+        )
+    normalized = cleaned if cleaned.startswith("_") else f"_{cleaned}"
+    if normalized == "_ms":
+        raise ValueError("date_column_suffix cannot be '_ms' (reserved for epoch milliseconds)")
+    return normalized
+
+
+def normalize_special_columns(raw: Any) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Normalize special-column distinct-value tracking rules into immutable tuples.
+
+    Accepts None/{}/(), a dict mapping category -> list of glob patterns, or an
+    already-normalized sequence of (category, patterns) pairs.
+    """
+    if raw is None or raw == {} or raw == ():
+        return ()
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        raise ValueError("special_columns must be a JSON object mapping category names to lists of pattern strings")
+
+    normalized: list[tuple[str, tuple[str, ...]]] = []
+    seen_kinds: set[str] = set()
+    for item in items:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise ValueError("special_columns entries must be (category, patterns) pairs")
+        kind_raw, pats_raw = item
+        if not isinstance(kind_raw, str) or not kind_raw.strip():
+            raise ValueError("special_columns category names must be non-empty strings")
+        kind = kind_raw.strip()
+        if kind in seen_kinds:
+            raise ValueError(f"Duplicate special_columns category: {kind!r}")
+        seen_kinds.add(kind)
+        if not isinstance(pats_raw, (list, tuple)) or not pats_raw:
+            raise ValueError(
+                f"special_columns[{kind!r}] must be a non-empty list of pattern strings"
+            )
+        pats: list[str] = []
+        for pat in pats_raw:
+            if not isinstance(pat, str) or not pat.strip():
+                raise ValueError(
+                    f"special_columns[{kind!r}] patterns must be non-empty strings"
+                )
+            pats.append(pat.strip())
+        normalized.append((kind, tuple(pats)))
+    return tuple(normalized)
+
+
+def format_epoch_ms(
+    value: Any,
+    *,
+    tz: dt.tzinfo = dt.timezone.utc,
+    date_format: str = DEFAULT_DATE_FORMAT,
+) -> tuple[int | None, str | None]:
+    """Convert an epoch-milliseconds value to (epoch_ms_int, formatted_date_str)."""
     if value is None or isinstance(value, bool):
         return None, None
     ms: float | None = None
@@ -268,7 +398,7 @@ def epoch_ms_to_saigon(value: Any) -> tuple[int | None, str | None]:
         return None, None
     ms_int = int(round(ms))
     try:
-        formatted = dt.datetime.fromtimestamp(ms_int / 1000.0, tz=SAIGON_TZ).strftime("%d/%m/%Y")
+        formatted = dt.datetime.fromtimestamp(ms_int / 1000.0, tz=tz).strftime(date_format)
     except (OverflowError, OSError, ValueError):
         return ms_int, None
     return ms_int, formatted
@@ -497,13 +627,21 @@ def _is_numeric_string(value: str | None) -> bool:
     return bool(_STRICT_NUMBER_RE.match(value.strip()))
 
 
-def _detect_special_column_kind(field_name: str) -> str | None:
+def _detect_special_column_kinds(
+    field_name: str,
+    rules: tuple[tuple[str, tuple[str, ...]], ...],
+) -> tuple[str, ...]:
+    """Return configured special-column categories matching field_name (case-insensitive glob)."""
+    if not rules:
+        return ()
     low = field_name.strip().lower()
-    if low == "currency" or low.endswith(" currency"):
-        return "currency"
-    if low in ("uom", "unit of measure") or low.endswith(" uom"):
-        return "uom"
-    return None
+    if not low:
+        return ()
+    matched: list[str] = []
+    for kind, patterns in rules:
+        if any(fnmatch.fnmatchcase(low, pat.lower()) for pat in patterns):
+            matched.append(kind)
+    return tuple(matched)
 
 
 def _parse_retry_after(value: str | None) -> float | None:
@@ -881,6 +1019,11 @@ def _build_sqlite_snapshot(
     sync_duration_ms: float,
     revision: int | str | None = None,
 ) -> Snapshot:
+    display_tzinfo = parse_timezone(config.display_tz)
+    date_format = config.date_format
+    date_suffix = config.date_column_suffix
+    special_rules = config.special_columns
+
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
@@ -895,8 +1038,7 @@ def _build_sqlite_snapshot(
             api_total INTEGER,
             reconciled INTEGER NOT NULL,
             synced_at TEXT NOT NULL,
-            currency_values TEXT NOT NULL,
-            uom_values TEXT NOT NULL,
+            special_values TEXT NOT NULL,
             field_count INTEGER NOT NULL,
             warning TEXT
         )
@@ -951,8 +1093,7 @@ def _build_sqlite_snapshot(
                 "api_total": api_total,
                 "reconciled": 1 if (api_total in (None, 0)) else 0,
                 "synced_at": synced_at,
-                "currency_values": [],
-                "uom_values": [],
+                "special_values": {},
                 "field_count": 0,
                 "warning": "; ".join(warnings),
             }
@@ -960,9 +1101,9 @@ def _build_sqlite_snapshot(
                 """
                 INSERT INTO sync_meta (
                     sql_table, lark_table_id, lark_table_name, row_count,
-                    api_total, reconciled, synced_at, currency_values,
-                    uom_values, field_count, warning
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    api_total, reconciled, synced_at, special_values,
+                    field_count, warning
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     meta_row["sql_table"],
@@ -972,8 +1113,7 @@ def _build_sqlite_snapshot(
                     meta_row["api_total"],
                     meta_row["reconciled"],
                     meta_row["synced_at"],
-                    "[]",
-                    "[]",
+                    "{}",
                     0,
                     meta_row["warning"],
                 ),
@@ -1030,8 +1170,7 @@ def _build_sqlite_snapshot(
                 else:
                     formula_affinity[fname] = "TEXT"
 
-        currency_cols: list[str] = []
-        uom_cols: list[str] = []
+        col_special_kinds: dict[str, tuple[str, ...]] = {}
 
         for f in fields:
             fname = str(f.get("field_name") or "").strip()
@@ -1043,18 +1182,18 @@ def _build_sqlite_snapshot(
             linked_tid = prop.get("table_id") if isinstance(prop, dict) else None
             linked_tname = prop.get("table_name") if isinstance(prop, dict) else None
             base_col = sanitize_identifier(fname, f"col_{fid.lower() or 'field'}")
-            special_kind = _detect_special_column_kind(fname)
+            special_kinds = _detect_special_column_kinds(fname, special_rules)
 
             if ftype in (5, 1001, 1002):
                 ms_col = allocate_unique_name(f"{base_col}_ms", used_cols)
-                sg_col = allocate_unique_name(f"{base_col}_saigon", used_cols)
+                fmt_col = allocate_unique_name(f"{base_col}{date_suffix}", used_cols)
                 col_defs.append((ms_col, "INTEGER"))
-                col_defs.append((sg_col, "TEXT"))
+                col_defs.append((fmt_col, "TEXT"))
                 field_specs.append({
                     "kind": "date",
                     "field_name": fname,
                     "field_type": ftype,
-                    "cols": (ms_col, sg_col),
+                    "cols": (ms_col, fmt_col),
                     "null_count": 0,
                 })
                 schema_rows.append({
@@ -1068,21 +1207,21 @@ def _build_sqlite_snapshot(
                     "linked_table_id": None,
                     "linked_table_name": None,
                     "role": "date_ms",
-                    "hint": "Epoch milliseconds UTC; pair with _saigon column for Asia/Saigon dd/MM/yyyy",
+                    "hint": f"Epoch milliseconds UTC; pair with {fmt_col} for {config.display_tz} ({date_format})",
                     "null_count": 0,
                 })
                 schema_rows.append({
                     "sql_table": sql_table,
                     "lark_table_id": table_id,
                     "lark_table_name": table_name,
-                    "sql_column": sg_col,
+                    "sql_column": fmt_col,
                     "lark_field_name": fname,
                     "field_type": ftype,
                     "sql_type": "TEXT",
                     "linked_table_id": None,
                     "linked_table_name": None,
-                    "role": "date_saigon",
-                    "hint": "Formatted dd/MM/yyyy in Asia/Saigon (UTC+7)",
+                    "role": "date_formatted",
+                    "hint": f"Formatted {date_format} in {config.display_tz}",
                     "null_count": 0,
                 })
             elif ftype in (18, 21):
@@ -1131,10 +1270,8 @@ def _build_sqlite_snapshot(
                     "hint": ids_hint,
                     "null_count": 0,
                 })
-                if special_kind == "currency":
-                    currency_cols.append(txt_col)
-                elif special_kind == "uom":
-                    uom_cols.append(txt_col)
+                if special_kinds:
+                    col_special_kinds[txt_col] = special_kinds
             elif ftype == 2:
                 col = allocate_unique_name(base_col, used_cols)
                 col_defs.append((col, "REAL"))
@@ -1160,6 +1297,8 @@ def _build_sqlite_snapshot(
                     "hint": "Number coerced to REAL (GET /records returns numbers as strings)",
                     "null_count": 0,
                 })
+                if special_kinds:
+                    col_special_kinds[col] = special_kinds
             elif ftype == 7:
                 col = allocate_unique_name(base_col, used_cols)
                 col_defs.append((col, "INTEGER"))
@@ -1184,6 +1323,8 @@ def _build_sqlite_snapshot(
                     "hint": "Checkbox boolean stored as 1/0",
                     "null_count": 0,
                 })
+                if special_kinds:
+                    col_special_kinds[col] = special_kinds
             elif ftype == 19:
                 col = allocate_unique_name(base_col, used_cols)
                 col_defs.append((col, "TEXT"))
@@ -1210,10 +1351,8 @@ def _build_sqlite_snapshot(
                     "hint": "Flattened lookup TEXT",
                     "null_count": 0,
                 })
-                if special_kind == "currency":
-                    currency_cols.append(col)
-                elif special_kind == "uom":
-                    uom_cols.append(col)
+                if special_kinds:
+                    col_special_kinds[col] = special_kinds
             elif ftype == 20:
                 col = allocate_unique_name(base_col, used_cols)
                 affinity = formula_affinity.get(fname, "TEXT")
@@ -1240,10 +1379,8 @@ def _build_sqlite_snapshot(
                     "hint": f"Formula normalized as {affinity}",
                     "null_count": 0,
                 })
-                if special_kind == "currency":
-                    currency_cols.append(col)
-                elif special_kind == "uom":
-                    uom_cols.append(col)
+                if special_kinds:
+                    col_special_kinds[col] = special_kinds
             else:
                 col = allocate_unique_name(base_col, used_cols)
                 col_defs.append((col, "TEXT"))
@@ -1276,10 +1413,8 @@ def _build_sqlite_snapshot(
                     "hint": hint,
                     "null_count": 0,
                 })
-                if special_kind == "currency":
-                    currency_cols.append(col)
-                elif special_kind == "uom":
-                    uom_cols.append(col)
+                if special_kinds:
+                    col_special_kinds[col] = special_kinds
 
         ddl_cols = ", ".join(f'"{c}" {t}' for c, t in col_defs)
         cur.execute(f'CREATE TABLE "{sql_table}" ({ddl_cols})')
@@ -1289,12 +1424,17 @@ def _build_sqlite_snapshot(
         quoted_cols = ", ".join(f'"{c}"' for c in insert_cols)
         insert_sql = f'INSERT OR REPLACE INTO "{sql_table}" ({quoted_cols}) VALUES ({placeholders})'
 
-        currency_seen: set[str] = set()
-        uom_seen: set[str] = set()
-        spec_by_col_idx: dict[str, dict[str, Any]] = {}
-        for spec in field_specs:
-            for c in spec["cols"]:
-                spec_by_col_idx[c] = spec
+        special_seen: dict[str, set[str]] = {}
+
+        def _record_special(col_name: str, val: Any) -> None:
+            if val is None:
+                return
+            kinds = col_special_kinds.get(col_name)
+            if not kinds:
+                return
+            sval = str(val)
+            for kind_name in kinds:
+                special_seen.setdefault(kind_name, set()).add(sval)
 
         batch_rows: list[tuple[Any, ...]] = []
         for rec_idx, rec in enumerate(records):
@@ -1306,10 +1446,10 @@ def _build_sqlite_snapshot(
                 fname = spec["field_name"]
                 raw = rf.get(fname)
                 if kind == "date":
-                    ms_val, sg_val = epoch_ms_to_saigon(raw)
+                    ms_val, fmt_val = format_epoch_ms(raw, tz=display_tzinfo, date_format=date_format)
                     if ms_val is None:
                         spec["null_count"] += 1
-                    row_vals.extend((ms_val, sg_val))
+                    row_vals.extend((ms_val, fmt_val))
                 elif kind == "link":
                     txt_val, ids_val = normalize_link(raw)
                     if txt_val is None:
@@ -1317,12 +1457,7 @@ def _build_sqlite_snapshot(
                     if ids_val is None:
                         spec["ids_null_count"] += 1
                     row_vals.extend((txt_val, ids_val))
-                    c_name = spec["cols"][0]
-                    if txt_val is not None:
-                        if c_name in currency_cols:
-                            currency_seen.add(txt_val)
-                        if c_name in uom_cols:
-                            uom_seen.add(txt_val)
+                    _record_special(spec["cols"][0], txt_val)
                 elif kind == "number":
                     num_val, had_issue = coerce_float(raw)
                     if num_val is None:
@@ -1330,11 +1465,13 @@ def _build_sqlite_snapshot(
                     if had_issue:
                         spec["issues"] += 1
                     row_vals.append(num_val)
+                    _record_special(spec["cols"][0], num_val)
                 elif kind == "checkbox":
                     cb_val = normalize_checkbox(raw)
                     if cb_val is None:
                         spec["null_count"] += 1
                     row_vals.append(cb_val)
+                    _record_special(spec["cols"][0], cb_val)
                 elif kind == "lookup":
                     lk_val = normalize_lookup(raw)
                     if lk_val is None:
@@ -1344,12 +1481,7 @@ def _build_sqlite_snapshot(
                         if not _is_numeric_string(lk_val):
                             spec["all_numeric"] = False
                     row_vals.append(lk_val)
-                    c_name = spec["cols"][0]
-                    if lk_val is not None:
-                        if c_name in currency_cols:
-                            currency_seen.add(lk_val)
-                        if c_name in uom_cols:
-                            uom_seen.add(lk_val)
+                    _record_special(spec["cols"][0], lk_val)
                 elif kind == "formula":
                     fval, _ = formula_values_by_field[fname][rec_idx]
                     if spec["affinity"] == "TEXT" and isinstance(fval, float):
@@ -1358,34 +1490,19 @@ def _build_sqlite_snapshot(
                     if fval is None:
                         spec["null_count"] += 1
                     row_vals.append(fval)
-                    c_name = spec["cols"][0]
-                    if fval is not None:
-                        if c_name in currency_cols:
-                            currency_seen.add(str(fval))
-                        if c_name in uom_cols:
-                            uom_seen.add(str(fval))
+                    _record_special(spec["cols"][0], fval)
                 elif kind == "select":
                     sel_val = normalize_select(raw)
                     if sel_val is None:
                         spec["null_count"] += 1
                     row_vals.append(sel_val)
-                    c_name = spec["cols"][0]
-                    if sel_val is not None:
-                        if c_name in currency_cols:
-                            currency_seen.add(sel_val)
-                        if c_name in uom_cols:
-                            uom_seen.add(sel_val)
+                    _record_special(spec["cols"][0], sel_val)
                 else:
                     txt_val = normalize_text(raw)
                     if txt_val is None:
                         spec["null_count"] += 1
                     row_vals.append(txt_val)
-                    c_name = spec["cols"][0]
-                    if txt_val is not None:
-                        if c_name in currency_cols:
-                            currency_seen.add(txt_val)
-                        if c_name in uom_cols:
-                            uom_seen.add(txt_val)
+                    _record_special(spec["cols"][0], txt_val)
             batch_rows.append(tuple(row_vals))
 
         if batch_rows:
@@ -1449,17 +1566,20 @@ def _build_sqlite_snapshot(
         if api_total is not None and actual_row_count != api_total:
             warnings.append(f"Row count mismatch: row_count={actual_row_count}, api_total={api_total}")
 
-        currency_vals = sorted(currency_seen)
-        uom_vals = sorted(uom_seen)
+        special_values = {
+            kind_name: sorted(special_seen[kind_name])
+            for kind_name, _ in special_rules
+            if special_seen.get(kind_name)
+        }
         warning_text = "; ".join(warnings) if warnings else None
 
         cur.execute(
             """
             INSERT INTO sync_meta (
                 sql_table, lark_table_id, lark_table_name, row_count,
-                api_total, reconciled, synced_at, currency_values,
-                uom_values, field_count, warning
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                api_total, reconciled, synced_at, special_values,
+                field_count, warning
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 sql_table,
@@ -1469,8 +1589,7 @@ def _build_sqlite_snapshot(
                 api_total,
                 reconciled,
                 synced_at,
-                json.dumps(currency_vals, ensure_ascii=False),
-                json.dumps(uom_vals, ensure_ascii=False),
+                json.dumps(special_values, ensure_ascii=False),
                 len(fields),
                 warning_text,
             ),
@@ -1483,11 +1602,20 @@ def _build_sqlite_snapshot(
             "api_total": api_total,
             "reconciled": bool(reconciled),
             "synced_at": synced_at,
-            "currency_values": currency_vals,
-            "uom_values": uom_vals,
+            "special_values": special_values,
             "field_count": len(fields),
             "warning": warning_text,
         })
+
+    # Pre-connect built-in JSON table-valued functions before installing the
+    # strict authorizer. Older SQLite builds (e.g. 3.40.x on Debian 12 / Python 3.11)
+    # check SQLITE_UPDATE on sqlite_master during the first eponymous vtab
+    # declaration; warming them here preserves strict read-only authorization.
+    for vtab in ("json_each", "json_tree"):
+        try:
+            conn.execute(f"SELECT 1 FROM {vtab}('[]')").fetchall()
+        except sqlite3.OperationalError:
+            pass
 
     # Lock snapshot down to strict read-only before exposing it to queries.
     conn.commit()
@@ -1911,14 +2039,17 @@ class TenantStore:
             "Use query_sql with read-only SELECT/WITH statements.",
             "Join link fields via target._record_id = json_each.value on <link_col>_ids (check <link_col>_ids IS NOT NULL).",
         ]
-        if any(c["role"] == "date_saigon" for c in columns):
-            hints.append("Date columns come in pairs: <col>_ms (INTEGER UTC epoch ms) and <col>_saigon (dd/MM/yyyy UTC+7).")
+        if any(c["role"] == "date_formatted" for c in columns):
+            fmt_pattern = f"<col>{self.config.date_column_suffix}" if self.config.date_column_suffix else "<col>"
+            hints.append(
+                f"Date columns come in pairs: <col>_ms (INTEGER UTC epoch ms) and "
+                f"{fmt_pattern} ({self.config.date_format} in {self.config.display_tz})."
+            )
         if any(c["field_type"] == 19 and c["hint"] and "CAST(" in c["hint"] for c in columns):
             hints.append("Numeric lookup columns are stored as TEXT; wrap with CAST(col AS REAL) before aggregating.")
-        if meta.get("currency_values"):
-            hints.append(f"Distinct currency values in this table: {meta['currency_values']}")
-        if meta.get("uom_values"):
-            hints.append(f"Distinct UOM values in this table: {meta['uom_values']}")
+        for kind, vals in (meta.get("special_values") or {}).items():
+            if vals:
+                hints.append(f"Distinct {kind} values in this table: {vals}")
 
         return {
             "tenant": self.config.name,
@@ -2072,7 +2203,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "List all tables in this tenant's synced Lark Base along with row counts, "
             "api_total, reconciliation status (row_count == api_total), synced_at, "
             "verified_at, last_sync_attempt_at, last_sync_error, stale flag, "
-            "and detected currency/UOM values."
+            "and any configured distinct-value summaries (special_values)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2461,24 +2592,41 @@ def _resolve_config_str(obj: dict[str, Any], key: str, tenant: str) -> str:
     raise ValueError(f"Tenant {tenant!r}: missing or empty required field {key!r} (or {env_key!r})")
 
 
-def load_tenant_configs(path: str) -> dict[str, TenantConfig]:
+def load_tenant_configs(
+    path: str,
+    *,
+    server_defaults: dict[str, Any] | None = None,
+) -> dict[str, TenantConfig]:
     with open(path, "r", encoding="utf-8") as fh:
         raw = json.load(fh)
     if not isinstance(raw, dict) or not raw:
         raise ValueError("tenants.json must be a non-empty JSON object")
 
+    json_defaults: dict[str, Any] = {}
     source: dict[str, Any]
-    if "tenants" in raw and len(raw) == 1 and isinstance(raw["tenants"], dict):
+    if "tenants" in raw and isinstance(raw["tenants"], dict) and set(raw.keys()) <= {"tenants", "defaults"}:
         source = raw["tenants"]
+        if "defaults" in raw:
+            if not isinstance(raw["defaults"], dict):
+                raise ValueError("tenants.json top-level 'defaults' must be a JSON object")
+            json_defaults = raw["defaults"]
     else:
         source = raw
 
+    effective_defaults: dict[str, Any] = dict(json_defaults)
+    if server_defaults:
+        for k, v in server_defaults.items():
+            if v is not None:
+                effective_defaults[k] = v
+
     configs: dict[str, TenantConfig] = {}
-    for tenant_name, entry in source.items():
+    for tenant_name, raw_entry in source.items():
         if not isinstance(tenant_name, str) or not tenant_name or "/" in tenant_name:
             raise ValueError(f"Invalid tenant name: {tenant_name!r}")
-        if not isinstance(entry, dict):
+        if not isinstance(raw_entry, dict):
             raise ValueError(f"Tenant {tenant_name!r}: configuration must be a JSON object")
+        entry = {**effective_defaults, **raw_entry}
+
         allowed_raw = entry.get("allowed_tables")
         allowed_tables: tuple[str, ...] | None = None
         if allowed_raw is not None:
@@ -2537,31 +2685,49 @@ def load_tenant_configs(path: str) -> dict[str, TenantConfig]:
                 )
             sync_failure_backoff_secs = tuple(float(x) for x in backoff_raw)
 
-        configs[tenant_name] = TenantConfig(
-            name=tenant_name,
-            app_id=_resolve_config_str(entry, "app_id", tenant_name),
-            app_secret=_resolve_config_str(entry, "app_secret", tenant_name),
-            app_token=_resolve_config_str(entry, "app_token", tenant_name),
-            bearer_token=_resolve_config_str(entry, "bearer_token", tenant_name),
-            base_url=str(entry.get("base_url") or DEFAULT_BASE_URL).strip(),
-            allowed_tables=allowed_tables,
-            sync_ttl_secs=sync_ttl_secs,
-            stale_after_secs=stale_after_secs,
-            refresh_jitter_frac=refresh_jitter_frac,
-            warmup_wait_secs=warmup_wait_secs,
-            sync_concurrency=sync_concurrency,
-            forced_sync_cooldown_secs=float(
-                entry.get("forced_sync_cooldown_secs", DEFAULT_FORCED_SYNC_COOLDOWN_SECS)
-            ),
-            query_timeout_secs=float(entry.get("query_timeout_secs", DEFAULT_QUERY_TIMEOUT_SECS)),
-            max_rows=int(entry.get("max_rows", DEFAULT_MAX_ROWS)),
-            max_output_bytes=int(entry.get("max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES)),
-            http_timeout_secs=http_timeout_secs,
-            http_max_attempts=http_max_attempts,
-            http_retry_base_secs=http_retry_base_secs,
-            http_retry_max_secs=http_retry_max_secs,
-            sync_failure_backoff_secs=sync_failure_backoff_secs,
-        )
+        display_tz_raw = entry.get("display_tz")
+        display_tz = DEFAULT_DISPLAY_TZ if display_tz_raw is None else display_tz_raw
+        date_format_raw = entry.get("date_format")
+        date_format = DEFAULT_DATE_FORMAT if date_format_raw is None else date_format_raw
+        date_suffix_raw = entry.get("date_column_suffix")
+        date_column_suffix = DEFAULT_DATE_COLUMN_SUFFIX if date_suffix_raw is None else date_suffix_raw
+        special_columns_raw = entry.get("special_columns")
+
+        try:
+            configs[tenant_name] = TenantConfig(
+                name=tenant_name,
+                app_id=_resolve_config_str(entry, "app_id", tenant_name),
+                app_secret=_resolve_config_str(entry, "app_secret", tenant_name),
+                app_token=_resolve_config_str(entry, "app_token", tenant_name),
+                bearer_token=_resolve_config_str(entry, "bearer_token", tenant_name),
+                base_url=str(entry.get("base_url") or DEFAULT_BASE_URL).strip(),
+                allowed_tables=allowed_tables,
+                sync_ttl_secs=sync_ttl_secs,
+                stale_after_secs=stale_after_secs,
+                refresh_jitter_frac=refresh_jitter_frac,
+                warmup_wait_secs=warmup_wait_secs,
+                sync_concurrency=sync_concurrency,
+                forced_sync_cooldown_secs=float(
+                    entry.get("forced_sync_cooldown_secs", DEFAULT_FORCED_SYNC_COOLDOWN_SECS)
+                ),
+                query_timeout_secs=float(entry.get("query_timeout_secs", DEFAULT_QUERY_TIMEOUT_SECS)),
+                max_rows=int(entry.get("max_rows", DEFAULT_MAX_ROWS)),
+                max_output_bytes=int(entry.get("max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES)),
+                http_timeout_secs=http_timeout_secs,
+                http_max_attempts=http_max_attempts,
+                http_retry_base_secs=http_retry_base_secs,
+                http_retry_max_secs=http_retry_max_secs,
+                sync_failure_backoff_secs=sync_failure_backoff_secs,
+                display_tz=display_tz,
+                date_format=date_format,
+                date_column_suffix=date_column_suffix,
+                special_columns=normalize_special_columns(special_columns_raw),
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            if msg.startswith(f"Tenant {tenant_name!r}:"):
+                raise
+            raise ValueError(f"Tenant {tenant_name!r}: {msg}") from exc
     if not configs:
         raise ValueError("tenants.json contained zero tenants")
     return configs
@@ -2590,7 +2756,61 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=os.environ.get("LARK_MCP_LOG_LEVEL", "INFO"),
         help="Log level (env: LARK_MCP_LOG_LEVEL, default: INFO)",
     )
+    parser.add_argument(
+        "--display-tz",
+        default=os.environ.get("LARK_MCP_DISPLAY_TZ"),
+        help=(
+            f"Default display timezone for formatted date columns, e.g. 'UTC', 'UTC+7', "
+            f"'Asia/Ho_Chi_Minh' (env: LARK_MCP_DISPLAY_TZ, default: {DEFAULT_DISPLAY_TZ})"
+        ),
+    )
+    parser.add_argument(
+        "--date-format",
+        default=os.environ.get("LARK_MCP_DATE_FORMAT"),
+        help=(
+            f"Default strftime format for formatted date columns "
+            f"(env: LARK_MCP_DATE_FORMAT, default: {DEFAULT_DATE_FORMAT.replace('%', '%%')!r})"
+        ),
+    )
+    parser.add_argument(
+        "--date-column-suffix",
+        default=os.environ.get("LARK_MCP_DATE_COLUMN_SUFFIX"),
+        help=(
+            "Default suffix for formatted date columns alongside <col>_ms, e.g. '', '_date', "
+            "'_local' (env: LARK_MCP_DATE_COLUMN_SUFFIX, default: '')"
+        ),
+    )
+    parser.add_argument(
+        "--special-columns",
+        default=os.environ.get("LARK_MCP_SPECIAL_COLUMNS"),
+        help=(
+            "Default JSON object mapping category names to glob pattern lists for distinct-value "
+            "tracking, e.g. '{\"currency\": [\"currency\", \"* currency\"]}' "
+            "(env: LARK_MCP_SPECIAL_COLUMNS, default: disabled)"
+        ),
+    )
     return parser.parse_args(argv)
+
+
+def _server_defaults_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    defaults: dict[str, Any] = {}
+    if args.display_tz is not None:
+        defaults["display_tz"] = args.display_tz
+    if args.date_format is not None:
+        defaults["date_format"] = args.date_format
+    if args.date_column_suffix is not None:
+        defaults["date_column_suffix"] = args.date_column_suffix
+    if args.special_columns is not None:
+        raw_sc = args.special_columns.strip()
+        if not raw_sc:
+            defaults["special_columns"] = {}
+        else:
+            try:
+                parsed_sc = json.loads(raw_sc)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid --special-columns / LARK_MCP_SPECIAL_COLUMNS JSON: {exc}") from exc
+            defaults["special_columns"] = parsed_sc
+    return defaults
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2599,7 +2819,7 @@ def main(argv: list[str] | None = None) -> int:
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    configs = load_tenant_configs(args.config)
+    configs = load_tenant_configs(args.config, server_defaults=_server_defaults_from_args(args))
     stores = {name: TenantStore(cfg) for name, cfg in configs.items()}
     for store in stores.values():
         store.start()

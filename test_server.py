@@ -219,65 +219,65 @@ def start_mock_lark_server(state: MockLarkState) -> tuple[ThreadingHTTPServer, s
     return srv, f"http://127.0.0.1:{port}"
 
 
-def build_memo_mock_data() -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
+def build_sample_mock_data() -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
     tables = [
-        {"table_id": "tblefDb1bw6UIx1Y", "name": "Purchase Order Line"},
-        {"table_id": "tblFMkEjSoyd7T4c", "name": "Order Line Allocation"},
-        {"table_id": "tbl8pY3G2Nq0ab60", "name": "Trade Line Profitability"},
-        {"table_id": "tblo7mQexw6iwTJZ", "name": "Suppliers"},
-        {"table_id": "tblEmpty000000", "name": "Empty Linked Table"},
+        {"table_id": "tblPO001", "name": "Purchase Order Line"},
+        {"table_id": "tblAlloc002", "name": "Order Line Allocation"},
+        {"table_id": "tblProfit003", "name": "Trade Line Profitability"},
+        {"table_id": "tblSup004", "name": "Suppliers"},
+        {"table_id": "tblEmpty005", "name": "Empty Linked Table"},
     ]
     fields = {
-        "tblefDb1bw6UIx1Y": [
+        "tblPO001": [
             {"field_id": "f1", "field_name": "PO Line ID", "type": 20, "property": {}},
-            {"field_id": "f2", "field_name": "Supplier", "type": 18, "property": {"table_id": "tblo7mQexw6iwTJZ", "table_name": "Suppliers"}},
+            {"field_id": "f2", "field_name": "Supplier", "type": 18, "property": {"table_id": "tblSup004", "table_name": "Suppliers"}},
             {"field_id": "f3", "field_name": "Ordered Quantity", "type": 2, "property": {}},
             {"field_id": "f4", "field_name": "Shipped Quantity", "type": 20, "property": {"data_type": 2}},
             {"field_id": "f5", "field_name": "Ordered Line Amount", "type": 2, "property": {}},
             {"field_id": "f6", "field_name": "Shipped Line Amount", "type": 2, "property": {}},
             {"field_id": "f7", "field_name": "UOM", "type": 3, "property": {}},
             {"field_id": "f8", "field_name": "Order Date", "type": 5, "property": {}},
-            {"field_id": "f9", "field_name": "Supplier Code Lookup", "type": 19, "property": {"table_id": "tblo7mQexw6iwTJZ"}},
+            {"field_id": "f9", "field_name": "Supplier Code Lookup", "type": 19, "property": {"table_id": "tblSup004"}},
             {"field_id": "f10", "field_name": "Notes", "type": 1, "property": {}},
             {"field_id": "f11", "field_name": "Tags", "type": 4, "property": {}},
             {"field_id": "f12", "field_name": "Approved", "type": 7, "property": {}},
             {"field_id": "f13", "field_name": "Lookup Weight", "type": 19, "property": {}},
         ],
-        "tblFMkEjSoyd7T4c": [
+        "tblAlloc002": [
             {"field_id": "a1", "field_name": "Allocation ID", "type": 1, "property": {}},
-            {"field_id": "a2", "field_name": "Supplier", "type": 18, "property": {"table_id": "tblo7mQexw6iwTJZ"}},
-            {"field_id": "a3", "field_name": "PO Line Ref", "type": 18, "property": {"table_id": "tblefDb1bw6UIx1Y"}},
-            {"field_id": "a4", "field_name": "SO Line Ref", "type": 18, "property": {"table_id": "tbljpXKKwqhwYs4K"}},
+            {"field_id": "a2", "field_name": "Supplier", "type": 18, "property": {"table_id": "tblSup004"}},
+            {"field_id": "a3", "field_name": "PO Line Ref", "type": 18, "property": {"table_id": "tblPO001"}},
+            {"field_id": "a4", "field_name": "SO Line Ref", "type": 18, "property": {"table_id": "tblSO999"}},
             {"field_id": "a5", "field_name": "Allocated Quantity", "type": 2, "property": {}},
             {"field_id": "a6", "field_name": "Shipment Line - Shipped Quantity", "type": 19, "property": {}},
         ],
-        "tbl8pY3G2Nq0ab60": [
+        "tblProfit003": [
             {"field_id": "p1", "field_name": "TLP ID", "type": 1, "property": {}},
             {"field_id": "p2", "field_name": "Currency", "type": 3, "property": {}},
             {"field_id": "p3", "field_name": "Gross Profit", "type": 2, "property": {}},
         ],
-        "tblo7mQexw6iwTJZ": [
+        "tblSup004": [
             {"field_id": "s1", "field_name": "Supplier Name", "type": 1, "property": {}},
             {"field_id": "s2", "field_name": "Country", "type": 3, "property": {}},
         ],
-        "tblEmpty000000": [],
+        "tblEmpty005": [],
     }
-    # 2026-11-15T20:00:00Z == 16/11/2026 03:00 Asia/Saigon (+7h boundary test!)
+    # 2026-11-15T20:00:00Z == 2026-11-15 in UTC, 16/11/2026 03:00 in UTC+7 (day-boundary test)
     ts_utc_eve = int(1794772800 * 1000)
     records = {
-        "tblefDb1bw6UIx1Y": [
+        "tblPO001": [
             {
                 "record_id": "recPOL1",
                 "fields": {
-                    "PO Line ID": [{"text": "MMS - 26 - 01 - L1", "type": "text"}],
-                    "Supplier": [{"record_ids": ["recSUP1"], "table_id": "tblo7mQexw6iwTJZ", "text": "CCT Export", "text_arr": ["CCT Export"]}],
+                    "PO Line ID": [{"text": "PO-2026-01-L1", "type": "text"}],
+                    "Supplier": [{"record_ids": ["recSUP1"], "table_id": "tblSup004", "text": "Supplier Alpha", "text_arr": ["Supplier Alpha"]}],
                     "Ordered Quantity": "1000",  # stringified number from GET /records
                     "Shipped Quantity": "1000",
                     "Ordered Line Amount": "2500.50",
                     "Shipped Line Amount": "2500.50",
                     "UOM": "kg",
                     "Order Date": ts_utc_eve,
-                    "Supplier Code Lookup": [{"text": "CCT"}],
+                    "Supplier Code Lookup": [{"text": "ALP"}],
                     "Notes": "First batch",
                     "Tags": ["priority", "export"],
                     "Approved": True,
@@ -287,15 +287,15 @@ def build_memo_mock_data() -> tuple[list[dict[str, Any]], dict[str, list[dict[st
             {
                 "record_id": "recPOL2",
                 "fields": {
-                    "PO Line ID": "MMS - 26 - 02 - L1",
-                    "Supplier": [{"record_ids": ["recSUP2"], "table_id": "tblo7mQexw6iwTJZ", "text": "Fasna", "text_arr": ["Fasna"]}],
+                    "PO Line ID": "PO-2026-02-L1",
+                    "Supplier": [{"record_ids": ["recSUP2"], "table_id": "tblSup004", "text": "Supplier Beta", "text_arr": ["Supplier Beta"]}],
                     "Ordered Quantity": "2000",
                     "Shipped Quantity": 1500,
                     "Ordered Line Amount": "4000.00",
                     "Shipped Line Amount": "3000.00",
                     "UOM": "kg",
                     "Order Date": str(ts_utc_eve),
-                    "Supplier Code Lookup": ["FAS"],
+                    "Supplier Code Lookup": ["BET"],
                     "Notes": [{"text": "Rich "}, {"text": "text"}],
                     "Tags": ["sea"],
                     "Approved": False,
@@ -305,8 +305,8 @@ def build_memo_mock_data() -> tuple[list[dict[str, Any]], dict[str, list[dict[st
             {
                 "record_id": "recPOL3",
                 "fields": {
-                    "PO Line ID": "MMS - 26 - 03 - L1",
-                    "Supplier": [{"record_ids": ["recSUP3"], "table_id": "tblo7mQexw6iwTJZ", "text": "ZeroShip Co"}],
+                    "PO Line ID": "PO-2026-03-L1",
+                    "Supplier": [{"record_ids": ["recSUP3"], "table_id": "tblSup004", "text": "ZeroShip Co"}],
                     "Ordered Quantity": "500",
                     "Shipped Quantity": "0",
                     "Ordered Line Amount": "900.25",
@@ -321,15 +321,15 @@ def build_memo_mock_data() -> tuple[list[dict[str, Any]], dict[str, list[dict[st
                 },
             },
         ],
-        "tblFMkEjSoyd7T4c": [
+        "tblAlloc002": [
             {
                 "record_id": "recOLA1",
                 "fields": {
                     "Allocation ID": "OLA-2026-000001",
-                    "Supplier": [{"record_ids": ["recSUP1"], "text": "CCT Export", "text_arr": ["CCT Export"]}],
-                    "PO Line Ref": [{"record_ids": ["recPOL1"], "text": "MMS - 26 - 01 - L1"}],
+                    "Supplier": [{"record_ids": ["recSUP1"], "text": "Supplier Alpha", "text_arr": ["Supplier Alpha"]}],
+                    "PO Line Ref": [{"record_ids": ["recPOL1"], "text": "PO-2026-01-L1"}],
                     # Unpopulated SO Line Ref with NO record_ids key!
-                    "SO Line Ref": [{"table_id": "tbljpXKKwqhwYs4K", "text": ""}],
+                    "SO Line Ref": [{"table_id": "tblSO999", "text": ""}],
                     "Allocated Quantity": "1000",
                     "Shipment Line - Shipped Quantity": [{"text": "1000"}],
                 },
@@ -338,21 +338,21 @@ def build_memo_mock_data() -> tuple[list[dict[str, Any]], dict[str, list[dict[st
                 "record_id": "recOLA2",
                 "fields": {
                     "Allocation ID": "OLA-2026-000002",
-                    "Supplier": [{"record_ids": ["recSUP2"], "text": "Fasna", "text_arr": ["Fasna"]}],
-                    "PO Line Ref": [{"record_ids": ["recPOL2"], "text": "MMS - 26 - 02 - L1"}],
+                    "Supplier": [{"record_ids": ["recSUP2"], "text": "Supplier Beta", "text_arr": ["Supplier Beta"]}],
+                    "PO Line Ref": [{"record_ids": ["recPOL2"], "text": "PO-2026-02-L1"}],
                     "SO Line Ref": None,
                     "Allocated Quantity": "1500",
                     "Shipment Line - Shipped Quantity": ["1500"],
                 },
             },
         ],
-        "tbl8pY3G2Nq0ab60": [
+        "tblProfit003": [
             {"record_id": "recTLP1", "fields": {"TLP ID": "TLP-202611-000001", "Currency": "USD", "Gross Profit": "320.5"}},
             {"record_id": "recTLP2", "fields": {"TLP ID": "TLP-202611-000002", "Currency": "USD", "Gross Profit": "410.0"}},
         ],
-        "tblo7mQexw6iwTJZ": [
-            {"record_id": "recSUP1", "fields": {"Supplier Name": "CCT Export", "Country": "UAE"}},
-            {"record_id": "recSUP2", "fields": {"Supplier Name": "Fasna", "Country": "VN"}},
+        "tblSup004": [
+            {"record_id": "recSUP1", "fields": {"Supplier Name": "Supplier Alpha", "Country": "US"}},
+            {"record_id": "recSUP2", "fields": {"Supplier Name": "Supplier Beta", "Country": "DE"}},
             {"record_id": "recSUP3", "fields": {"Supplier Name": "ZeroShip Co", "Country": "SG"}},
         ],
     }
@@ -398,14 +398,77 @@ class TestNormalizationAndSanitization(unittest.TestCase):
         self.assertEqual(mcp_server.coerce_float("abc"), (None, True))
         self.assertEqual(mcp_server.coerce_float(True), (None, True))
 
-    def test_epoch_ms_to_saigon_boundary(self) -> None:
-        # 2026-11-15T20:00:00Z -> 2026-11-16 03:00:00+07:00
-        ms, formatted = mcp_server.epoch_ms_to_saigon(1794772800000)
+    def test_format_epoch_ms_and_timezone_parsing(self) -> None:
+        # 2026-11-15T20:00:00Z -> 2026-11-15 in UTC, 16/11/2026 in UTC+7
+        ms, formatted_utc = mcp_server.format_epoch_ms(1794772800000)
         self.assertEqual(ms, 1794772800000)
-        self.assertEqual(formatted, "16/11/2026")
-        self.assertEqual(mcp_server.epoch_ms_to_saigon("1794772800000"), (1794772800000, "16/11/2026"))
-        self.assertEqual(mcp_server.epoch_ms_to_saigon(None), (None, None))
-        self.assertEqual(mcp_server.epoch_ms_to_saigon("bad"), (None, None))
+        self.assertEqual(formatted_utc, "2026-11-15")
+        self.assertEqual(mcp_server.format_epoch_ms("1794772800000"), (1794772800000, "2026-11-15"))
+
+        tz_plus7 = mcp_server.parse_timezone("UTC+7")
+        self.assertEqual(
+            mcp_server.format_epoch_ms(1794772800000, tz=tz_plus7, date_format="%d/%m/%Y"),
+            (1794772800000, "16/11/2026"),
+        )
+        tz_offset = mcp_server.parse_timezone("+07:00")
+        self.assertEqual(
+            mcp_server.format_epoch_ms(1794772800000, tz=tz_offset, date_format="%Y-%m-%d %H:%M"),
+            (1794772800000, "2026-11-16 03:00"),
+        )
+        tz_neg = mcp_server.parse_timezone("-05:00")
+        self.assertEqual(
+            mcp_server.format_epoch_ms(1794772800000, tz=tz_neg, date_format="%Y-%m-%d %H:%M"),
+            (1794772800000, "2026-11-15 15:00"),
+        )
+        tz_half = mcp_server.parse_timezone("UTC+05:30")
+        self.assertEqual(
+            mcp_server.format_epoch_ms(1794772800000, tz=tz_half, date_format="%Y-%m-%d %H:%M"),
+            (1794772800000, "2026-11-16 01:30"),
+        )
+        tz_iana = mcp_server.parse_timezone("Asia/Ho_Chi_Minh")
+        self.assertEqual(
+            mcp_server.format_epoch_ms(1794772800000, tz=tz_iana, date_format="%d/%m/%Y"),
+            (1794772800000, "16/11/2026"),
+        )
+
+        self.assertEqual(mcp_server.format_epoch_ms(None), (None, None))
+        self.assertEqual(mcp_server.format_epoch_ms("bad"), (None, None))
+
+        for bad_tz in ("", "   ", "UTC+25", "UTC+07:60", "Mars/Olympus_Mons"):
+            with self.assertRaises(ValueError):
+                mcp_server.parse_timezone(bad_tz)
+
+        # Date suffix normalization & validation
+        self.assertEqual(mcp_server.normalize_date_column_suffix(""), "")
+        self.assertEqual(mcp_server.normalize_date_column_suffix("  "), "")
+        self.assertEqual(mcp_server.normalize_date_column_suffix("local"), "_local")
+        self.assertEqual(mcp_server.normalize_date_column_suffix("_Saigon"), "_saigon")
+        for bad_suffix in ("_ms", "ms", "_", "foo bar", ";drop"):
+            with self.assertRaises(ValueError):
+                mcp_server.normalize_date_column_suffix(bad_suffix)
+
+    def test_special_column_detection_and_normalization(self) -> None:
+        # Disabled by default when rules are empty
+        self.assertEqual(mcp_server._detect_special_column_kinds("Currency", ()), ())
+        self.assertEqual(mcp_server._detect_special_column_kinds("UOM", ()), ())
+
+        rules = mcp_server.normalize_special_columns({
+            "currency": ["currency", "* currency"],
+            "uom": ["uom", "unit of measure", "* uom"],
+        })
+        self.assertEqual(mcp_server._detect_special_column_kinds("Currency", rules), ("currency",))
+        self.assertEqual(mcp_server._detect_special_column_kinds("Billing Currency", rules), ("currency",))
+        self.assertEqual(mcp_server._detect_special_column_kinds("Cryptocurrency", rules), ())
+        self.assertEqual(mcp_server._detect_special_column_kinds("Currency Rate", rules), ())
+        self.assertEqual(mcp_server._detect_special_column_kinds("UOM", rules), ("uom",))
+        self.assertEqual(mcp_server._detect_special_column_kinds("Unit of Measure", rules), ("uom",))
+        self.assertEqual(mcp_server._detect_special_column_kinds("Order UOM", rules), ("uom",))
+
+        self.assertEqual(mcp_server.normalize_special_columns(None), ())
+        self.assertEqual(mcp_server.normalize_special_columns({}), ())
+        for bad_rules in ("currency", {"": ["x"]}, {"currency": []}, {"currency": [""]}, {"currency": "currency"}):
+            with self.assertRaises(ValueError):
+                mcp_server.normalize_special_columns(bad_rules)
 
     def test_normalize_link_with_and_without_record_ids(self) -> None:
         txt, ids = mcp_server.normalize_link([
@@ -435,49 +498,49 @@ class TestNormalizationAndSanitization(unittest.TestCase):
 
 class TestEndToEndMCPServer(unittest.TestCase):
     def setUp(self) -> None:
-        tables, fields, records = build_memo_mock_data()
-        self.memo_state = MockLarkState(
+        tables, fields, records = build_sample_mock_data()
+        self.acme_state = MockLarkState(
             tables, fields, records,
-            valid_app_id="memo_app", valid_app_secret="memo_secret",
+            valid_app_id="acme_app", valid_app_secret="acme_secret",
             page_size_override=2,  # forces pagination on 3-row PO Line table!
             expire_once_with_99991663=True,
         )
-        self.memo_lark_srv, self.memo_lark_url = start_mock_lark_server(self.memo_state)
+        self.acme_lark_srv, self.acme_lark_url = start_mock_lark_server(self.acme_state)
 
-        nl_tables = [{"table_id": "tblNL1", "name": "NL Orders"}]
-        nl_fields = {"tblNL1": [{"field_id": "n1", "field_name": "Order No", "type": 1, "property": {}}]}
-        nl_records = {"tblNL1": [{"record_id": "recNL1", "fields": {"Order No": "NL-001"}}]}
-        self.nl_state = MockLarkState(
-            nl_tables, nl_fields, nl_records,
-            valid_app_id="nl_app", valid_app_secret="nl_secret",
+        globex_tables = [{"table_id": "tblGX1", "name": "GX Orders"}]
+        globex_fields = {"tblGX1": [{"field_id": "n1", "field_name": "Order No", "type": 1, "property": {}}]}
+        globex_records = {"tblGX1": [{"record_id": "recGX1", "fields": {"Order No": "GX-001"}}]}
+        self.globex_state = MockLarkState(
+            globex_tables, globex_fields, globex_records,
+            valid_app_id="gx_app", valid_app_secret="gx_secret",
             expire_once_with_401=True,
         )
-        self.nl_lark_srv, self.nl_lark_url = start_mock_lark_server(self.nl_state)
+        self.globex_lark_srv, self.globex_lark_url = start_mock_lark_server(self.globex_state)
 
-        self.memo_cfg = mcp_server.TenantConfig(
-            name="memo",
-            app_id="memo_app",
-            app_secret="memo_secret",
-            app_token="appMemoTok",
-            bearer_token="memo_bearer_secret_token_1234567890",
-            base_url=self.memo_lark_url,
+        self.acme_cfg = mcp_server.TenantConfig(
+            name="acme",
+            app_id="acme_app",
+            app_secret="acme_secret",
+            app_token="appAcmeTok",
+            bearer_token="acme_bearer_secret_token_1234567890",
+            base_url=self.acme_lark_url,
             sync_ttl_secs=300.0,
             forced_sync_cooldown_secs=15.0,
             query_timeout_secs=1.0,
             max_rows=200,
             max_output_bytes=24000,
         )
-        self.nl_cfg = mcp_server.TenantConfig(
-            name="naturelands",
-            app_id="nl_app",
-            app_secret="nl_secret",
-            app_token="appNLTtok",
-            bearer_token="nl_bearer_secret_token_0987654321",
-            base_url=self.nl_lark_url,
+        self.globex_cfg = mcp_server.TenantConfig(
+            name="globex",
+            app_id="gx_app",
+            app_secret="gx_secret",
+            app_token="appGlobexTok",
+            bearer_token="gx_bearer_secret_token_0987654321",
+            base_url=self.globex_lark_url,
         )
         self.stores = {
-            "memo": mcp_server.TenantStore(self.memo_cfg),
-            "naturelands": mcp_server.TenantStore(self.nl_cfg),
+            "acme": mcp_server.TenantStore(self.acme_cfg),
+            "globex": mcp_server.TenantStore(self.globex_cfg),
         }
         self.mcp_srv = mcp_server.MCPHTTPServer(("127.0.0.1", 0), self.stores)
         self.mcp_port = self.mcp_srv.server_address[1]
@@ -490,10 +553,10 @@ class TestEndToEndMCPServer(unittest.TestCase):
         self.mcp_srv.server_close()
         for s in self.stores.values():
             s.close()
-        self.memo_lark_srv.shutdown()
-        self.memo_lark_srv.server_close()
-        self.nl_lark_srv.shutdown()
-        self.nl_lark_srv.server_close()
+        self.acme_lark_srv.shutdown()
+        self.acme_lark_srv.server_close()
+        self.globex_lark_srv.shutdown()
+        self.globex_lark_srv.server_close()
 
     def _mcp_call(
         self,
@@ -524,24 +587,24 @@ class TestEndToEndMCPServer(unittest.TestCase):
         status, _, raw = http_request(f"{self.mcp_url}/healthz")
         self.assertEqual(status, 200)
         health = json.loads(raw.decode("utf-8"))
-        self.assertEqual(health, {"status": "ok", "tenants": ["memo", "naturelands"]})
-        self.assertNotIn("memo_secret", raw.decode("utf-8"))
-        self.assertNotIn("memo_bearer", raw.decode("utf-8"))
+        self.assertEqual(health, {"status": "ok", "tenants": ["acme", "globex"]})
+        self.assertNotIn("acme_secret", raw.decode("utf-8"))
+        self.assertNotIn("acme_bearer", raw.decode("utf-8"))
 
         init_req = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}
 
         # Missing Bearer token -> 401
-        st, hdrs, _ = self._mcp_call("memo", None, init_req)
+        st, hdrs, _ = self._mcp_call("acme", None, init_req)
         self.assertEqual(st, 401)
         self.assertEqual(hdrs.get("WWW-Authenticate"), "Bearer")
 
         # Wrong Bearer token -> 401
-        st, _, _ = self._mcp_call("memo", "wrong_token", init_req)
+        st, _, _ = self._mcp_call("acme", "wrong_token", init_req)
         self.assertEqual(st, 401)
 
         # Non-Bearer scheme -> 401
         st, _, _ = http_request(
-            f"{self.mcp_url}/mcp/memo",
+            f"{self.mcp_url}/mcp/acme",
             method="POST",
             headers={"Authorization": "Basic abc", "Content-Type": "application/json"},
             body=init_req,
@@ -549,48 +612,48 @@ class TestEndToEndMCPServer(unittest.TestCase):
         self.assertEqual(st, 401)
 
         # Unknown tenant -> 404
-        st, _, _ = self._mcp_call("ghost", self.memo_cfg.bearer_token, init_req)
+        st, _, _ = self._mcp_call("ghost", self.acme_cfg.bearer_token, init_req)
         self.assertEqual(st, 404)
 
         # Cross-tenant token -> 401
-        st, _, _ = self._mcp_call("naturelands", self.memo_cfg.bearer_token, init_req)
+        st, _, _ = self._mcp_call("globex", self.acme_cfg.bearer_token, init_req)
         self.assertEqual(st, 401)
 
         # GET/DELETE auth checks and Streamable HTTP status codes
-        st, _, _ = http_request(f"{self.mcp_url}/mcp/memo", method="GET")
+        st, _, _ = http_request(f"{self.mcp_url}/mcp/acme", method="GET")
         self.assertEqual(st, 401)
         st, hdrs, _ = http_request(
-            f"{self.mcp_url}/mcp/memo",
+            f"{self.mcp_url}/mcp/acme",
             method="GET",
-            headers={"Authorization": f"Bearer {self.memo_cfg.bearer_token}"},
+            headers={"Authorization": f"Bearer {self.acme_cfg.bearer_token}"},
         )
         self.assertEqual(st, 405)
         self.assertEqual(hdrs.get("Allow"), "POST, DELETE")
         st, _, _ = http_request(
-            f"{self.mcp_url}/mcp/memo",
+            f"{self.mcp_url}/mcp/acme",
             method="DELETE",
-            headers={"Authorization": f"Bearer {self.memo_cfg.bearer_token}"},
+            headers={"Authorization": f"Bearer {self.acme_cfg.bearer_token}"},
         )
         self.assertEqual(st, 204)
 
-        # Separate SQLite DBs: memo cannot see nl_orders and vice versa
-        st, _, res_nl = self._mcp_call(
-            "naturelands",
-            self.nl_cfg.bearer_token,
+        # Separate SQLite DBs: acme cannot see gx_orders and vice versa
+        st, _, res_gx = self._mcp_call(
+            "globex",
+            self.globex_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_tables", "arguments": {}}},
         )
         self.assertEqual(st, 200)
-        nl_payload = json.loads(res_nl["result"]["content"][0]["text"])
-        self.assertEqual([t["sql_table"] for t in nl_payload["tables"]], ["nl_orders"])
+        gx_payload = json.loads(res_gx["result"]["content"][0]["text"])
+        self.assertEqual([t["sql_table"] for t in gx_payload["tables"]], ["gx_orders"])
 
         st, _, res_cross = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {
                 "jsonrpc": "2.0",
                 "id": 3,
                 "method": "tools/call",
-                "params": {"name": "query_sql", "arguments": {"sql": "SELECT * FROM nl_orders"}},
+                "params": {"name": "query_sql", "arguments": {"sql": "SELECT * FROM gx_orders"}},
             },
         )
         self.assertEqual(st, 200)
@@ -599,13 +662,13 @@ class TestEndToEndMCPServer(unittest.TestCase):
     def test_full_mcp_lifecycle_and_reconciliation(self) -> None:
         # 1. initialize
         st, hdrs, init_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "initialize",
-                "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "zeroclaw", "version": "0.9.1"}},
+                "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test-client", "version": "1.0.0"}},
             },
         )
         self.assertEqual(st, 200)
@@ -615,8 +678,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
 
         # 2. notifications/initialized -> 202 empty
         st, _, body = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             session_id=session_id,
         )
@@ -625,8 +688,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
 
         # 3. tools/list -> 4 exact tools
         st, _, tools_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             session_id=session_id,
         )
@@ -636,8 +699,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
 
         # 4. list_tables triggers GET pagination + 99991663 retry
         st, _, lt_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_tables", "arguments": {}}},
             session_id=session_id,
         )
@@ -649,24 +712,25 @@ class TestEndToEndMCPServer(unittest.TestCase):
         by_name = {t["sql_table"]: t for t in lt["tables"]}
         self.assertEqual(by_name["purchase_order_line"]["row_count"], 3)
         self.assertEqual(by_name["purchase_order_line"]["api_total"], 3)
-        self.assertEqual(by_name["purchase_order_line"]["uom_values"], ["kg"])
-        self.assertEqual(by_name["trade_line_profitability"]["currency_values"], ["USD"])
+        # special_columns is disabled by default -> special_values is empty
+        self.assertEqual(by_name["purchase_order_line"]["special_values"], {})
+        self.assertEqual(by_name["trade_line_profitability"]["special_values"], {})
         self.assertIn("zero fields", by_name["empty_linked_table"]["warning"])
 
         # Verify Lark REST client used ONLY GET /records?page_size=500 (never POST /records/search)
-        for method, path in self.memo_state.requests:
+        for method, path in self.acme_state.requests:
             if "bitable" in path:
                 self.assertEqual(method, "GET")
                 self.assertNotIn("/search", path)
             if "/records" in path:
                 self.assertIn("page_size=500", path)
-        self.assertGreaterEqual(self.memo_state.token_counter, 2)  # retried after 99991663
+        self.assertGreaterEqual(self.acme_state.token_counter, 2)  # retried after 99991663
 
         # 5. describe_table works by sql_table, lark_table_id, and lark_table_name
-        for lookup_key in ("purchase_order_line", "tblefDb1bw6UIx1Y", "Purchase Order Line"):
+        for lookup_key in ("purchase_order_line", "tblPO001", "Purchase Order Line"):
             st, _, dt_resp = self._mcp_call(
-                "memo",
-                self.memo_cfg.bearer_token,
+                "acme",
+                self.acme_cfg.bearer_token,
                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "describe_table", "arguments": {"table": lookup_key}}},
                 session_id=session_id,
             )
@@ -674,9 +738,10 @@ class TestEndToEndMCPServer(unittest.TestCase):
             self.assertFalse(dt_resp["result"]["isError"])
             dt_data = json.loads(dt_resp["result"]["content"][0]["text"])
             cols = {c["sql_column"]: c for c in dt_data["columns"]}
-            self.assertEqual(cols["supplier"]["linked_table_id"], "tblo7mQexw6iwTJZ")
+            self.assertEqual(cols["supplier"]["linked_table_id"], "tblSup004")
             self.assertEqual(cols["supplier_ids"]["role"], "link_ids")
-            self.assertEqual(cols["order_date_saigon"]["role"], "date_saigon")
+            self.assertEqual(cols["order_date"]["role"], "date_formatted")
+            self.assertIn("UTC", cols["order_date"]["hint"])
             self.assertEqual(cols["ordered_quantity"]["sql_type"], "REAL")
             self.assertEqual(cols["shipped_quantity"]["sql_type"], "REAL")
             self.assertEqual(cols["po_line_id"]["sql_type"], "TEXT")
@@ -710,8 +775,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
             ORDER BY p.inbound_shipped_qty DESC
         """
         st, _, q_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": ranking_sql}}},
             session_id=session_id,
         )
@@ -746,28 +811,30 @@ class TestEndToEndMCPServer(unittest.TestCase):
             ORDER BY a.allocation_id
         """
         st, _, j_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": join_sql}}},
         )
+        self.assertFalse(j_resp["result"]["isError"], j_resp["result"]["content"][0]["text"])
         j = json.loads(j_resp["result"]["content"][0]["text"])
         self.assertEqual(
             j["rows"],
             [
-                ["OLA-2026-000001", "MMS - 26 - 01 - L1", None],
-                ["OLA-2026-000002", "MMS - 26 - 02 - L1", None],
+                ["OLA-2026-000001", "PO-2026-01-L1", None],
+                ["OLA-2026-000002", "PO-2026-02-L1", None],
             ],
         )
 
-        # Check Asia/Saigon date rendering & rich text & lookup numeric sum
-        date_sql = "SELECT po_line_id, order_date_saigon, notes, tags, approved FROM purchase_order_line ORDER BY po_line_id"
+        # Check default UTC ISO date rendering & rich text & checkbox
+        date_sql = "SELECT po_line_id, order_date, notes, tags, approved FROM purchase_order_line ORDER BY po_line_id"
         _, _, d_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": date_sql}}},
         )
+        self.assertFalse(d_resp["result"]["isError"], d_resp["result"]["content"][0]["text"])
         d = json.loads(d_resp["result"]["content"][0]["text"])
-        self.assertEqual(d["rows"][0][1], "16/11/2026")
+        self.assertEqual(d["rows"][0][1], "2026-11-15")
         self.assertEqual(d["rows"][0][3], "priority, export")
         self.assertEqual(d["rows"][0][4], 1)
         self.assertEqual(d["rows"][1][2], "Rich text")
@@ -775,8 +842,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
 
         # 8. sync_base + cooldown throttling
         _, _, s1_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "sync_base", "arguments": {}}},
         )
         s1 = json.loads(s1_resp["result"]["content"][0]["text"])
@@ -784,8 +851,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
         self.assertTrue(s1["all_reconciled"])
 
         _, _, s2_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "sync_base", "arguments": {}}},
         )
         s2 = json.loads(s2_resp["result"]["content"][0]["text"])
@@ -794,8 +861,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
 
         # 9. Batch JSON-RPC + protocol errors
         st, _, batch = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             [
                 {"jsonrpc": "2.0", "id": 10, "method": "ping"},
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -829,8 +896,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
         ]
         for idx, sql in enumerate(forbidden_queries, start=1):
             st, _, resp = self._mcp_call(
-                "memo",
-                self.memo_cfg.bearer_token,
+                "acme",
+                self.acme_cfg.bearer_token,
                 {"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": sql}}},
             )
             self.assertEqual(st, 200, f"HTTP failure on {sql}")
@@ -838,16 +905,16 @@ class TestEndToEndMCPServer(unittest.TestCase):
 
         # Verify suppliers table untouched
         _, _, check_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 100, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": "SELECT COUNT(*) FROM suppliers"}}},
         )
         self.assertEqual(json.loads(check_resp["result"]["content"][0]["text"])["rows"], [[3]])
 
         # Row cap truncation
         _, _, cap_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 101, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": "SELECT _record_id FROM suppliers", "max_rows": 2}}},
         )
         cap_data = json.loads(cap_resp["result"]["content"][0]["text"])
@@ -863,8 +930,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
             SELECT COUNT(*) FROM cnt
         """
         _, _, rec_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 102, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": rec_sql}}},
         )
         self.assertTrue(rec_resp["result"]["isError"])
@@ -879,8 +946,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
             SELECT COUNT(*) FROM t10 a, t10 b, t10 c, t10 d, t10 e, t10 f, t10 g, t10 h
         """
         _, _, slow_resp = self._mcp_call(
-            "memo",
-            self.memo_cfg.bearer_token,
+            "acme",
+            self.acme_cfg.bearer_token,
             {"jsonrpc": "2.0", "id": 103, "method": "tools/call", "params": {"name": "query_sql", "arguments": {"sql": slow_sql}}},
         )
         self.assertTrue(slow_resp["result"]["isError"])
@@ -890,8 +957,8 @@ class TestEndToEndMCPServer(unittest.TestCase):
         # on Content-Length before reading the body, so this avoids a client
         # BrokenPipeError racing the early response/close.
         conn = http.client.HTTPConnection("127.0.0.1", self.mcp_port, timeout=10)
-        conn.putrequest("POST", "/mcp/memo")
-        conn.putheader("Authorization", f"Bearer {self.memo_cfg.bearer_token}")
+        conn.putrequest("POST", "/mcp/acme")
+        conn.putheader("Authorization", f"Bearer {self.acme_cfg.bearer_token}")
         conn.putheader("Content-Type", "application/json")
         conn.putheader("Content-Length", str(mcp_server.MAX_REQUEST_BYTES + 10))
         conn.endheaders()
@@ -903,12 +970,74 @@ class TestEndToEndMCPServer(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_custom_timezone_date_suffix_and_special_columns(self) -> None:
+        tables, fields, records = build_sample_mock_data()
+        custom_state = MockLarkState(
+            tables, fields, records,
+            valid_app_id="c_app", valid_app_secret="c_sec",
+            page_size_override=500,
+        )
+        srv, url = start_mock_lark_server(custom_state)
+        try:
+            cfg = mcp_server.TenantConfig(
+                name="custom_tz",
+                app_id="c_app",
+                app_secret="c_sec",
+                app_token="tok",
+                bearer_token="btok",
+                base_url=url,
+                display_tz="Asia/Ho_Chi_Minh",
+                date_format="%d/%m/%Y",
+                date_column_suffix="_local",
+                special_columns={
+                    "currency": ["currency", "* currency"],
+                    "uom": ["uom", "unit of measure", "* uom"],
+                },
+            )
+            store = mcp_server.TenantStore(cfg)
+            try:
+                lt = store.list_tables()
+                by_name = {t["sql_table"]: t for t in lt["tables"]}
+                self.assertEqual(by_name["purchase_order_line"]["special_values"], {"uom": ["kg"]})
+                self.assertEqual(by_name["trade_line_profitability"]["special_values"], {"currency": ["USD"]})
+                self.assertEqual(by_name["suppliers"]["special_values"], {})
+
+                dt_po = store.describe_table("purchase_order_line")
+                cols = {c["sql_column"]: c for c in dt_po["columns"]}
+                self.assertIn("order_date_local", cols)
+                self.assertEqual(cols["order_date_local"]["role"], "date_formatted")
+                self.assertIn("Asia/Ho_Chi_Minh", cols["order_date_local"]["hint"])
+                self.assertIn("%d/%m/%Y", cols["order_date_local"]["hint"])
+                self.assertTrue(any("<col>_local" in h for h in dt_po["sample_shape_hints"]))
+                self.assertTrue(any("Distinct uom values" in h for h in dt_po["sample_shape_hints"]))
+
+                dt_tlp = store.describe_table("trade_line_profitability")
+                self.assertTrue(any("Distinct currency values" in h for h in dt_tlp["sample_shape_hints"]))
+
+                q = store.query_sql(
+                    "SELECT po_line_id, order_date_local FROM purchase_order_line ORDER BY po_line_id"
+                )
+                self.assertEqual(q["rows"][0][1], "16/11/2026")
+                self.assertEqual(q["rows"][1][1], "16/11/2026")
+                self.assertIsNone(q["rows"][2][1])
+
+                # Also verify sync_meta stores special_values JSON
+                meta_q = store.query_sql(
+                    "SELECT sql_table, special_values FROM sync_meta WHERE sql_table = 'trade_line_profitability'"
+                )
+                self.assertEqual(json.loads(meta_q["rows"][0][1]), {"currency": ["USD"]})
+            finally:
+                store.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_mismatch_reconciliation_and_allowed_tables_and_config_loader(self) -> None:
-        tables, fields, records = build_memo_mock_data()
+        tables, fields, records = build_sample_mock_data()
         mismatch_state = MockLarkState(
             tables, fields, records,
             valid_app_id="m_app", valid_app_secret="m_sec",
-            total_override={"tblefDb1bw6UIx1Y": 99},  # simulate missing row!
+            total_override={"tblPO001": 99},  # simulate missing row!
         )
         srv, url = start_mock_lark_server(mismatch_state)
         try:
@@ -919,12 +1048,12 @@ class TestEndToEndMCPServer(unittest.TestCase):
                 app_token="tok",
                 bearer_token="btok",
                 base_url=url,
-                allowed_tables=("tblefDb1bw6UIx1Y", "Suppliers"),
+                allowed_tables=("tblPO001", "Suppliers"),
             )
             store = mcp_server.TenantStore(cfg)
             try:
                 lt = store.list_tables()
-                self.assertEqual([t["lark_table_id"] for t in lt["tables"]], ["tblefDb1bw6UIx1Y", "tblo7mQexw6iwTJZ"])
+                self.assertEqual([t["lark_table_id"] for t in lt["tables"]], ["tblPO001", "tblSup004"])
                 self.assertFalse(lt["all_reconciled"])
                 self.assertIn("purchase_order_line(3/99)", lt["reconciliation_line"])
             finally:
@@ -965,7 +1094,7 @@ class TestEndToEndMCPServer(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
             json.dump(
                 {
-                    "memo": {
+                    "acme": {
                         "app_id": "aid",
                         "app_secret": "asec",
                         "app_token": "atok",
@@ -978,8 +1107,12 @@ class TestEndToEndMCPServer(unittest.TestCase):
             cfg_path = tf.name
         try:
             loaded = mcp_server.load_tenant_configs(cfg_path)
-            self.assertEqual(loaded["memo"].allowed_tables, ("Purchase Order Line",))
-            self.assertEqual(loaded["memo"].base_url, mcp_server.DEFAULT_BASE_URL)
+            self.assertEqual(loaded["acme"].allowed_tables, ("Purchase Order Line",))
+            self.assertEqual(loaded["acme"].base_url, mcp_server.DEFAULT_BASE_URL)
+            self.assertEqual(loaded["acme"].display_tz, "UTC")
+            self.assertEqual(loaded["acme"].date_format, "%Y-%m-%d")
+            self.assertEqual(loaded["acme"].date_column_suffix, "")
+            self.assertEqual(loaded["acme"].special_columns, ())
         finally:
             os.unlink(cfg_path)
 
@@ -995,7 +1128,7 @@ class TestEndToEndMCPServer(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf2:
             json.dump(
                 {
-                    "memo": {
+                    "acme": {
                         "app_id_env": "TEST_LARK_APP_ID",
                         "app_secret_env": "TEST_LARK_APP_SECRET",
                         "app_token_env": "TEST_LARK_APP_TOKEN",
@@ -1007,10 +1140,10 @@ class TestEndToEndMCPServer(unittest.TestCase):
             env_cfg_path = tf2.name
         try:
             loaded_env = mcp_server.load_tenant_configs(env_cfg_path)
-            self.assertEqual(loaded_env["memo"].app_id, "env_aid")
-            self.assertEqual(loaded_env["memo"].app_secret, "env_asec")
-            self.assertEqual(loaded_env["memo"].app_token, "env_atok")
-            self.assertEqual(loaded_env["memo"].bearer_token, "env_btok")
+            self.assertEqual(loaded_env["acme"].app_id, "env_aid")
+            self.assertEqual(loaded_env["acme"].app_secret, "env_asec")
+            self.assertEqual(loaded_env["acme"].app_token, "env_atok")
+            self.assertEqual(loaded_env["acme"].bearer_token, "env_btok")
             os.environ.pop("TEST_LARK_MCP_TOKEN")
             with self.assertRaises(ValueError):
                 mcp_server.load_tenant_configs(env_cfg_path)
@@ -1031,7 +1164,7 @@ class TestEndToEndMCPServer(unittest.TestCase):
         }
         records = {"tbl_f": ([{"record_id": "rec1", "fields": {}}], 1)}
         snap = mcp_server._build_sqlite_snapshot(
-            self.memo_cfg,
+            self.acme_cfg,
             tables,
             fields,
             records,
@@ -1042,6 +1175,15 @@ class TestEndToEndMCPServer(unittest.TestCase):
         try:
             with self.assertRaisesRegex(mcp_server.sqlite3.DatabaseError, "too big"):
                 snap.conn.execute("SELECT zeroblob(1000000000)").fetchall()
+            # Both json_each and json_tree work under strict read-only authorizer
+            self.assertEqual(
+                [tuple(r) for r in snap.conn.execute("SELECT value FROM json_each('[1,2]')").fetchall()],
+                [(1,), (2,)],
+            )
+            self.assertEqual(
+                [tuple(r) for r in snap.conn.execute("SELECT value FROM json_tree('{\"a\":10}') WHERE atom IS NOT NULL").fetchall()],
+                [(10,)],
+            )
         finally:
             snap.conn.close()
 
@@ -1574,6 +1716,77 @@ class TestSWRParallelRetryAndReadiness(unittest.TestCase):
                 mcp_server.load_tenant_configs(bad_path)
         finally:
             os.unlink(bad_path)
+
+        # Top-level defaults + CLI/env server_defaults + per-tenant overrides
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf3:
+            json.dump(
+                {
+                    "defaults": {
+                        "display_tz": "UTC+7",
+                        "date_format": "%d/%m/%Y",
+                        "date_column_suffix": "_local",
+                        "special_columns": {
+                            "currency": ["currency", "* currency"],
+                        },
+                    },
+                    "tenants": {
+                        "inherited": {
+                            "app_id": "aid",
+                            "app_secret": "asec",
+                            "app_token": "atok",
+                            "bearer_token": "btok",
+                        },
+                        "overridden": {
+                            "app_id": "aid",
+                            "app_secret": "asec",
+                            "app_token": "atok",
+                            "bearer_token": "btok",
+                            "display_tz": "America/New_York",
+                            "date_format": "%Y-%m-%d",
+                            "date_column_suffix": "",
+                            "special_columns": {},
+                        },
+                    },
+                },
+                tf3,
+            )
+            defaults_path = tf3.name
+        try:
+            loaded_def = mcp_server.load_tenant_configs(defaults_path)
+            inh = loaded_def["inherited"]
+            self.assertEqual(inh.display_tz, "UTC+7")
+            self.assertEqual(inh.date_format, "%d/%m/%Y")
+            self.assertEqual(inh.date_column_suffix, "_local")
+            self.assertEqual(inh.special_columns, (("currency", ("currency", "* currency")),))
+
+            ovr = loaded_def["overridden"]
+            self.assertEqual(ovr.display_tz, "America/New_York")
+            self.assertEqual(ovr.date_format, "%Y-%m-%d")
+            self.assertEqual(ovr.date_column_suffix, "")
+            self.assertEqual(ovr.special_columns, ())
+
+            # CLI args override json defaults, while per-tenant config still wins
+            args = mcp_server.parse_args([
+                "--config", defaults_path,
+                "--display-tz", "UTC+9",
+                "--date-column-suffix", "jst",
+                "--special-columns", '{"status": ["status"]}',
+            ])
+            srv_defaults = mcp_server._server_defaults_from_args(args)
+            loaded_cli = mcp_server.load_tenant_configs(defaults_path, server_defaults=srv_defaults)
+            self.assertEqual(loaded_cli["inherited"].display_tz, "UTC+9")
+            self.assertEqual(loaded_cli["inherited"].date_column_suffix, "_jst")
+            self.assertEqual(loaded_cli["inherited"].special_columns, (("status", ("status",)),))
+            self.assertEqual(loaded_cli["overridden"].display_tz, "America/New_York")
+            self.assertEqual(loaded_cli["overridden"].date_column_suffix, "")
+            self.assertEqual(loaded_cli["overridden"].special_columns, ())
+
+            # Invalid JSON in --special-columns raises ValueError
+            bad_args = mcp_server.parse_args(["--special-columns", "{bad json"])
+            with self.assertRaises(ValueError):
+                mcp_server._server_defaults_from_args(bad_args)
+        finally:
+            os.unlink(defaults_path)
 
     def test_review_fixes_closed_client_revision_fallback_fail_fast_and_shutdown(self) -> None:
         tables, fields, records = self._make_simple_data(2)

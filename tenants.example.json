@@ -1,4 +1,10 @@
 {
+  "defaults": {
+    "display_tz": "UTC",
+    "date_format": "%Y-%m-%d",
+    "date_column_suffix": "",
+    "special_columns": {}
+  },
   "tenants": {
     "example": {
       "app_id": "cli_xxxxxxxxxxxx",
