@@ -1,0 +1,13 @@
+{
+  "tenants": {
+    "example": {
+      "app_id": "cli_xxxxxxxxxxxx",
+      "app_secret": "xxxxxxxxxxxxxxxxxxxxxxxx",
+      "app_token": "bascnxxxxxxxxxxxx",
+      "bearer_token": "replace-with-a-strong-random-token",
+      "base_url": "https://open.larksuite.com",
+      "sync_ttl_secs": 300,
+      "sync_concurrency": 4
+    }
+  }
+}
