@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Automated unit, security, reconciliation, and Streamable HTTP JSON-RPC tests
-for lark-bitable-mcp (server.py). Zero external dependencies.
+for bitable-sql-mcp (server.py). Zero external dependencies.
 """
 
 from __future__ import annotations

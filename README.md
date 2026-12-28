@@ -1,10 +1,10 @@
-# lark-bitable-mcp
+# bitable-sql-mcp
 
 A zero-dependency Python 3.11+ MCP server that syncs **Lark / Feishu Bitable** bases into read-only in-memory **SQLite** snapshots for fast SQL querying (`JOIN`, `GROUP BY`, `SUM`, filtering).
 
 ## Why use this instead of the official `@larksuiteoapi/lark-mcp`?
 
-| Dimension | `lark-bitable-mcp` | Official `@larksuiteoapi/lark-mcp` |
+| Dimension | `bitable-sql-mcp` | Official `@larksuiteoapi/lark-mcp` |
 | :--- | :--- | :--- |
 | **Query execution** | Local in-memory SQLite snapshot (sub-millisecond) | Live `POST .../records/search` API call per query |
 | **Large tables (>500 rows)** | Pre-synced concurrently in the background via `GET /records?page_size=500` | Capped at 500 rows/page; agent must paginate sequentially |
@@ -13,7 +13,7 @@ A zero-dependency Python 3.11+ MCP server that syncs **Lark / Feishu Bitable** b
 | **Freshness** | Eventually consistent (SWR refresh every 300s, revision-checked) | Real-time |
 | **Cold start** | Waits up to 25s for initial warmup (or returns `warming`) | Immediate |
 
-Use `lark-bitable-mcp` when you want fast, analytical, multi-table queries over Bitable bases. Use the official MCP when you need real-time writes or strict up-to-the-second reads.
+Use `bitable-sql-mcp` when you want fast, analytical, multi-table queries over Bitable bases. Use the official MCP when you need real-time writes or strict up-to-the-second reads.
 
 ## Features
 
@@ -42,8 +42,8 @@ python3 server.py --config tenants.json --host 127.0.0.1 --port 8080
 3. Or run with Docker:
 
 ```bash
-docker build -t lark-bitable-mcp .
-docker run --rm -p 8080:8080 -v "$PWD/tenants.json:/etc/lark-mcp/tenants.json:ro" lark-bitable-mcp
+docker build -t bitable-sql-mcp .
+docker run --rm -p 8080:8080 -v "$PWD/tenants.json:/etc/lark-mcp/tenants.json:ro" bitable-sql-mcp
 ```
 
 Health endpoints: `GET /healthz` (liveness) and `GET /readyz` (readiness).
