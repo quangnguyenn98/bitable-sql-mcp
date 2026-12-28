@@ -944,7 +944,7 @@ class TestEndToEndMCPServer(unittest.TestCase):
                 SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
                 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10
             )
-            SELECT COUNT(*) FROM t10 a, t10 b, t10 c, t10 d, t10 e, t10 f, t10 g, t10 h
+            SELECT COUNT(*) FROM t10 a, t10 b, t10 c, t10 d, t10 e, t10 f, t10 g, t10 h, t10 i, t10 j
         """
         _, _, slow_resp = self._mcp_call(
             "acme",
