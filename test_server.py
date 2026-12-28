@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1860,6 +1861,288 @@ class TestSWRParallelRetryAndReadiness(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class TestInternalExportEndpoint(unittest.TestCase):
+    def setUp(self) -> None:
+        tables = [{"table_id": "tblBulk", "name": "Bulk Items"}]
+        fields = {
+            "tblBulk": [
+                {"field_id": "f1", "field_name": "Item ID", "type": 1, "property": {}},
+                {"field_id": "f2", "field_name": "Payload", "type": 1, "property": {}},
+            ]
+        }
+        records = {
+            "tblBulk": [
+                {
+                    "record_id": f"recBulk{i:04d}",
+                    "fields": {
+                        "Item ID": f"ITEM-{i:04d}",
+                        "Payload": "x" * 20,
+                    },
+                }
+                for i in range(250)
+            ]
+        }
+        self.lark_state = MockLarkState(
+            tables,
+            fields,
+            records,
+            valid_app_id="bulk_app",
+            valid_app_secret="bulk_secret",
+            page_size_override=500,
+        )
+        self.lark_srv, self.lark_url = start_mock_lark_server(self.lark_state)
+        self.enabled_token = "bulk_enabled_bearer_token_1234567890"
+        self.disabled_token = "bulk_disabled_bearer_token_0987654321"
+        self.enabled_cfg = mcp_server.TenantConfig(
+            name="enabled",
+            app_id="bulk_app",
+            app_secret="bulk_secret",
+            app_token="appBulkTok",
+            bearer_token=self.enabled_token,
+            base_url=self.lark_url,
+            query_timeout_secs=2.0,
+            max_rows=200,
+            max_output_bytes=24000,
+            enable_export=True,
+        )
+        self.disabled_cfg = mcp_server.TenantConfig(
+            name="disabled",
+            app_id="bulk_app",
+            app_secret="bulk_secret",
+            app_token="appBulkTok",
+            bearer_token=self.disabled_token,
+            base_url=self.lark_url,
+            enable_export=False,
+        )
+        self.stores = {
+            "enabled": mcp_server.TenantStore(self.enabled_cfg),
+            "disabled": mcp_server.TenantStore(self.disabled_cfg),
+        }
+        self.srv = mcp_server.MCPHTTPServer(("127.0.0.1", 0), self.stores)
+        self.base_url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.srv.shutdown()
+        self.srv.server_close()
+        for store in self.stores.values():
+            store.close()
+        self.lark_srv.shutdown()
+        self.lark_srv.server_close()
+
+    def _export(
+        self,
+        tenant: str,
+        token: str | None,
+        payload: Any,
+        *,
+        auth_scheme: str = "Bearer",
+    ) -> tuple[int, dict[str, str], Any]:
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = f"{auth_scheme} {token}"
+        status, resp_hdrs, raw = http_request(
+            f"{self.base_url}/internal/export/{tenant}",
+            method="POST",
+            headers=headers,
+            body=payload,
+        )
+        parsed = json.loads(raw.decode("utf-8")) if raw else None
+        return status, resp_hdrs, parsed
+
+    def test_disabled_by_default_returns_404(self) -> None:
+        self.assertFalse(mcp_server.TenantConfig(
+            name="x",
+            app_id="a",
+            app_secret="s",
+            app_token="t",
+            bearer_token="b",
+        ).enable_export)
+        # Disabled tenant returns 404 even with a valid bearer token (no auth leak)
+        for token in (self.disabled_token, None):
+            st, _, body = self._export(
+                "disabled",
+                token,
+                {"sql": "SELECT 1"},
+            )
+            self.assertEqual(st, 404)
+            self.assertEqual(body, {"error": "not found"})
+        # Unknown tenant also returns 404
+        st, _, _ = self._export("ghost", self.enabled_token, {"sql": "SELECT 1"})
+        self.assertEqual(st, 404)
+
+    def test_enabled_tenant_auth_rejection(self) -> None:
+        payload = {"sql": "SELECT 1"}
+        st, hdrs, body = self._export("enabled", None, payload)
+        self.assertEqual(st, 401)
+        self.assertEqual(hdrs.get("WWW-Authenticate"), "Bearer")
+        st, _, _ = self._export("enabled", "wrong-token", payload)
+        self.assertEqual(st, 401)
+        st, _, _ = self._export("enabled", self.enabled_token, payload, auth_scheme="Basic")
+        self.assertEqual(st, 401)
+        # Cross-tenant token is rejected
+        st, _, _ = self._export("enabled", self.disabled_token, payload)
+        self.assertEqual(st, 401)
+
+    def test_successful_bulk_query_over_200_rows(self) -> None:
+        st, _, body = self._export(
+            "enabled",
+            self.enabled_token,
+            {"sql": "SELECT item_id, payload FROM bulk_items ORDER BY item_id"},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(body["columns"], ["item_id", "payload"])
+        self.assertEqual(len(body["rows"]), 250)
+        self.assertGreater(len(body["rows"]), 200)
+        self.assertEqual(body["rows"][0], ["ITEM-0000", "x" * 20])
+        self.assertEqual(body["rows"][-1], ["ITEM-0249", "x" * 20])
+        self.assertFalse(body["truncated"])
+        for key in ("columns", "rows", "truncated"):
+            self.assertIn(key, body)
+
+    def test_row_byte_caps_and_readonly_sql(self) -> None:
+        # Reference defaults are preserved
+        self.assertEqual(mcp_server.DEFAULT_EXPORT_MAX_ROWS, 50000)
+        self.assertEqual(mcp_server.DEFAULT_EXPORT_MAX_OUTPUT_BYTES, 50 * 1024 * 1024)
+        self.assertEqual(mcp_server.DEFAULT_EXPORT_QUERY_TIMEOUT_SECS, 30.0)
+        # Export default cap is much higher than MCP tenant max_rows (200)
+        st, _, body = self._export(
+            "enabled",
+            self.enabled_token,
+            {"sql": "SELECT item_id FROM bulk_items", "max_rows": 300},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(len(body["rows"]), 250)
+        self.assertFalse(body["truncated"])
+
+        # Row cap from requested max_rows
+        st, _, body = self._export(
+            "enabled",
+            self.enabled_token,
+            {"sql": "SELECT item_id FROM bulk_items", "max_rows": 5},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(len(body["rows"]), 5)
+        self.assertTrue(body["truncated"])
+        self.assertIn("row_cap (5)", body["truncation_reason"])
+
+        # Hard export row cap (DEFAULT_EXPORT_MAX_ROWS) is enforced
+        with mock.patch.object(mcp_server, "DEFAULT_EXPORT_MAX_ROWS", 7):
+            st, _, body = self._export(
+                "enabled",
+                self.enabled_token,
+                {"sql": "SELECT item_id FROM bulk_items", "max_rows": 100},
+            )
+        self.assertEqual(st, 200)
+        self.assertEqual(len(body["rows"]), 7)
+        self.assertTrue(body["truncated"])
+        self.assertIn("row_cap (7)", body["truncation_reason"])
+
+        # Hard export byte cap (DEFAULT_EXPORT_MAX_OUTPUT_BYTES) is enforced
+        with mock.patch.object(mcp_server, "DEFAULT_EXPORT_MAX_OUTPUT_BYTES", 2000):
+            st, _, body = self._export(
+                "enabled",
+                self.enabled_token,
+                {"sql": "SELECT item_id, payload FROM bulk_items ORDER BY item_id"},
+            )
+        self.assertEqual(st, 200)
+        self.assertLess(len(body["rows"]), 250)
+        self.assertTrue(body["truncated"])
+        self.assertIn("byte_cap (2000)", body["truncation_reason"])
+
+        # Read-only SQL enforcement matches MCP query_sql
+        for bad_sql in (
+            "DELETE FROM bulk_items",
+            "UPDATE bulk_items SET payload = 'hacked'",
+            "INSERT INTO bulk_items (item_id) VALUES ('evil')",
+            "PRAGMA query_only = OFF",
+            "SELECT 1; DELETE FROM bulk_items",
+        ):
+            st, _, body = self._export(
+                "enabled",
+                self.enabled_token,
+                {"sql": bad_sql},
+            )
+            self.assertEqual(st, 400, f"Expected 400 for {bad_sql!r}, got {st}: {body}")
+            self.assertIn("error", body)
+
+        # Validation errors
+        st, _, body = self._export("enabled", self.enabled_token, {"sql": "SELECT 1", "max_rows": 0})
+        self.assertEqual(st, 400)
+        self.assertIn("max_rows", body["error"])
+        st, _, body = self._export("enabled", self.enabled_token, {})
+        self.assertEqual(st, 400)
+
+        # Data remains untouched after rejected writes
+        st, _, body = self._export(
+            "enabled",
+            self.enabled_token,
+            {"sql": "SELECT COUNT(*) FROM bulk_items"},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(body["rows"], [[250]])
+
+    def test_enable_export_config_defaults_tenant_and_cli_precedence(self) -> None:
+        def _write_cfg(data: dict[str, Any]) -> str:
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+                json.dump(data, tf)
+                return tf.name
+
+        base_tenant = {
+            "app_id": "aid",
+            "app_secret": "asec",
+            "app_token": "atok",
+            "bearer_token": "btok",
+        }
+        defaults_path = _write_cfg(
+            {
+                "defaults": {"enable_export": True},
+                "tenants": {
+                    "inherited": dict(base_tenant),
+                    "disabled": {**base_tenant, "enable_export": False},
+                    "enabled": {**base_tenant, "enable_export": True},
+                },
+            }
+        )
+        plain_path = _write_cfg({"tenants": {"plain": dict(base_tenant)}})
+        bad_path = _write_cfg({"tenants": {"bad": {**base_tenant, "enable_export": "yes"}}})
+        try:
+            # defaults -> enabled; per-tenant false wins over defaults
+            loaded = mcp_server.load_tenant_configs(defaults_path)
+            self.assertTrue(loaded["inherited"].enable_export)
+            self.assertFalse(loaded["disabled"].enable_export)
+            self.assertTrue(loaded["enabled"].enable_export)
+
+            # Built-in default is disabled
+            plain_loaded = mcp_server.load_tenant_configs(plain_path)
+            self.assertFalse(plain_loaded["plain"].enable_export)
+
+            # CLI --enable-export enables tenants by default, but explicit per-tenant false wins
+            args = mcp_server.parse_args(["--config", defaults_path, "--enable-export"])
+            self.assertTrue(args.enable_export)
+            cli_defaults = mcp_server._server_defaults_from_args(args)
+            self.assertEqual(cli_defaults.get("enable_export"), True)
+            cli_loaded = mcp_server.load_tenant_configs(defaults_path, server_defaults=cli_defaults)
+            self.assertTrue(cli_loaded["inherited"].enable_export)
+            self.assertFalse(cli_loaded["disabled"].enable_export)
+
+            plain_cli = mcp_server.load_tenant_configs(plain_path, server_defaults=cli_defaults)
+            self.assertTrue(plain_cli["plain"].enable_export)
+
+            # Without the flag, no enable_export server default is injected
+            no_flag_args = mcp_server.parse_args(["--config", plain_path])
+            self.assertFalse(no_flag_args.enable_export)
+            self.assertNotIn("enable_export", mcp_server._server_defaults_from_args(no_flag_args))
+
+            # Non-boolean enable_export is rejected
+            with self.assertRaises(ValueError):
+                mcp_server.load_tenant_configs(bad_path)
+        finally:
+            for path in (defaults_path, plain_path, bad_path):
+                os.unlink(path)
 
 
 if __name__ == "__main__":
